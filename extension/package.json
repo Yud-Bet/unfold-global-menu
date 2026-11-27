@@ -1,0 +1,36 @@
+{
+  "name": "global-menu",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.json",
+    "test": "node --test 'test/*.test.ts'",
+    "install": "npm run build && sh tools/install.sh",
+    "nested": "npm run build && sh tools/nested.sh",
+    "check:dbusmenu": "npm run build && dbus-run-session -- gjs -m tools/dbusmenu-check.js",
+    "verify": "npm run build && GM_NESTED_DIR=${GM_NESTED_DIR:-/tmp/global-menu-nested} sh tools/nested.sh /usr/bin/python3 tools/verify.py ${GM_NESTED_DIR:-/tmp/global-menu-nested}/out"
+  },
+  "devDependencies": {
+    "@girs/gjs": "4.0.0-beta.12",
+    "@girs/gio-2.0": "2.80.3-4.0.0-beta.12",
+    "@girs/glib-2.0": "2.80.3-4.0.0-beta.12",
+    "@girs/gobject-2.0": "2.80.3-4.0.0-beta.12",
+    "@girs/gnome-shell": "46.0.2",
+    "@girs/meta-14": "14.0.0-4.0.0-beta.12",
+    "@girs/shell-14": "14.0.0-4.0.0-beta.12",
+    "@girs/st-14": "14.0.0-4.0.0-beta.12",
+    "@girs/clutter-14": "14.0.0-4.0.0-beta.12",
+    "typescript": "5.9.3"
+  },
+  "overrides": {
+    "@girs/gjs": "4.0.0-beta.12",
+    "@girs/gio-2.0": "2.80.3-4.0.0-beta.12",
+    "@girs/glib-2.0": "2.80.3-4.0.0-beta.12",
+    "@girs/gobject-2.0": "2.80.3-4.0.0-beta.12",
+    "@girs/meta-14": "14.0.0-4.0.0-beta.12",
+    "@girs/shell-14": "14.0.0-4.0.0-beta.12",
+    "@girs/st-14": "14.0.0-4.0.0-beta.12",
+    "@girs/clutter-14": "14.0.0-4.0.0-beta.12"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "uuid": "global-menu@local",
+  "name": "Global Menu",
+  "description": "Shows the focused window's application menu in the top panel.",
+  "shell-version": [
+    "46"
+  ]
+}

@@ -1,0 +1,15 @@
+#!/bin/sh
+# Run the extension in a nested GNOME Shell (Wayland, with Xwayland) on a private
+# session bus, with dconf and the extension install isolated under $GM_NESTED_DIR.
+# Usage: tools/nested.sh [command...]
+#   With a command: run it inside the session once the shell is up (env has
+#   WAYLAND_DISPLAY, DISPLAY, GM_NESTED_DIR), then stop the shell.
+#   Without: run until the nested window is closed.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+base=${GM_NESTED_DIR:-${TMPDIR:-/tmp}/global-menu-nested}
+mkdir -p "$base/config" "$base/data" "$base/cache"
+# Set before dbus-run-session so the private bus and the dconf service it activates inherit them.
+export XDG_CONFIG_HOME="$base/config" XDG_DATA_HOME="$base/data" XDG_CACHE_HOME="$base/cache" GM_NESTED_DIR="$base"
+unset DBUS_SESSION_BUS_ADDRESS
+exec dbus-run-session -- sh "$here/nested-inner.sh" "$@"

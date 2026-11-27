@@ -1,0 +1,8 @@
+.global-menu-app {
+    font-weight: bold;
+}
+
+.global-menu-accel {
+    padding-left: 24px;
+    color: rgba(255, 255, 255, 0.55);
+}

@@ -1,0 +1,43 @@
+// Reading WindowInfo from Meta.Window, once, at the boundary.
+
+import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
+import type {WindowInfo} from './model.ts';
+import {parseXid} from './xid.ts';
+
+const APP_WINDOW_TYPES = new Set([
+    Meta.WindowType.NORMAL, Meta.WindowType.DIALOG, Meta.WindowType.MODAL_DIALOG, Meta.WindowType.UTILITY,
+]);
+
+// Dialogs carry no menu of their own; macOS shows the owning window's menu.
+function rootWindow(win: Meta.Window): Meta.Window {
+    let root = win;
+    for (let parent = root.get_transient_for(); parent; parent = parent.get_transient_for())
+        root = parent;
+    return root;
+}
+
+// The window whose menu the bar shows for `focused`, or null for a non-app window.
+export function appWindow(focused: Meta.Window | null): Meta.Window | null {
+    return focused && APP_WINDOW_TYPES.has(focused.get_window_type()) ? rootWindow(focused) : null;
+}
+
+export function readWindow(win: Meta.Window): WindowInfo {
+    const busName = win.get_gtk_unique_bus_name();
+    const app = Shell.WindowTracker.get_default().get_window_app(win);
+    return {
+        pid: win.get_pid(),
+        xid: win.get_client_type() === Meta.WindowClientType.X11 ? parseXid(win.get_description()) : null,
+        wmClass: win.get_wm_class(),
+        appName: app?.get_name() ?? win.get_wm_class() ?? win.get_title() ?? '',
+        gtk: busName
+            ? {
+                busName,
+                menubarPath: win.get_gtk_menubar_object_path(),
+                appMenuPath: win.get_gtk_app_menu_object_path(),
+                applicationPath: win.get_gtk_application_object_path(),
+                windowPath: win.get_gtk_window_object_path(),
+            }
+            : null,
+    };
+}

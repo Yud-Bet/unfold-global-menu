@@ -1,0 +1,258 @@
+#!/usr/bin/python3
+"""Drive the nested shell started by tools/nested.sh: launch test apps, read the
+panel the extension rendered (the real St actors, via org.gnome.Shell.Eval),
+activate one harmless item per app, and screenshot the nested window.
+
+Run as: tools/nested.sh python3 tools/verify.py OUT_DIR
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+
+from gi.repository import Gio, GLib
+
+OUT = sys.argv[1]
+BUS = Gio.bus_get_sync(Gio.BusType.SESSION)
+HERE = os.path.dirname(os.path.abspath(__file__))
+os.makedirs(OUT, exist_ok=True)
+REPORT = []
+
+
+def log(msg):
+    print(msg, flush=True)
+    REPORT.append(msg)
+
+
+def ev(js):
+    ok, out = BUS.call_sync("org.gnome.Shell", "/org/gnome/Shell", "org.gnome.Shell", "Eval",
+                            GLib.Variant("(s)", (js,)), GLib.VariantType("(bs)"),
+                            Gio.DBusCallFlags.NONE, 10000, None).unpack()
+    if not ok:
+        raise RuntimeError(f"Eval failed: {out}\n{js}")
+    return json.loads(out) if out else None
+
+
+# Reads the extension's buttons back out of Main.panel, in panel order.
+DUMP_JS = r"""
+(async () => {
+    const PopupMenu = await import('resource:///org/gnome/shell/ui/popupMenu.js');
+    const St = (await import('gi://St')).default;
+    const text = actor => actor instanceof St.Label ? actor.text
+        : actor.get_children().map(text).filter(Boolean).join(' | ');
+    const items = menu => menu._getMenuItems().map(item => {
+        if (item instanceof PopupMenu.PopupSeparatorMenuItem) return '---';
+        const o = {label: item.label?.text ?? text(item), sensitive: item.sensitive};
+        if (item instanceof PopupMenu.PopupSubMenuMenuItem) o.children = items(item.menu);
+        else if (item._ornament !== PopupMenu.Ornament.HIDDEN) o.ornament = item._ornament;
+        return o;
+    });
+    const box = Main.panel._leftBox.get_children();
+    return Object.entries(Main.panel.statusArea)
+        .filter(([role, b]) => role.startsWith('global-menu-') && b)
+        .sort(([, a], [, b]) => box.indexOf(a.container) - box.indexOf(b.container))
+        .map(([role, b]) => ({index: box.indexOf(b.container), label: text(b),
+            items: b.menu._getMenuItems ? items(b.menu) : null}));
+})()
+"""
+
+
+def dump():
+    return ev(DUMP_JS)
+
+
+FIND_JS = r"""
+const findButton = label => Object.entries(Main.panel.statusArea)
+    .filter(([role, b]) => role.startsWith('global-menu-') && b)
+    .map(([, b]) => b).find(b => b.accessible_name === label || b.get_children().some(c => c.text === label));
+const findItem = (menu, path) => {
+    const [head, ...rest] = path;
+    const item = menu._getMenuItems().find(i => i.label?.text === head);
+    if (!item || rest.length === 0) return item;
+    item.menu.open(false);
+    return findItem(item.menu, rest);
+};
+"""
+
+
+def open_menu(top):
+    return ev(f"""{FIND_JS} (() => {{ const b = findButton({json.dumps(top)}); if (!b) return false;
+        b.menu.open(false); return true; }})()""")
+
+
+def close_menus():
+    ev("(() => { const m = Main.panel.menuManager.activeMenu; if (m) m.close(false); return null; })()")
+
+
+def activate(path):
+    """Open the top-level menu, walk to the item through submenus, activate it like a click."""
+    return ev(f"""{FIND_JS} (async () => {{ const b = findButton({json.dumps(path[0])}); if (!b) return 'no button';
+        const Clutter = (await import('gi://Clutter')).default;
+        b.menu.open(false);
+        const item = findItem(b.menu, {json.dumps(path[1:])});
+        if (!item) return 'no item';
+        item.activate(Clutter.get_current_event());
+        return 'activated'; }})()""")
+
+
+def windows():
+    return ev("""global.get_window_actors().map(a => a.meta_window)
+        .filter(w => w.get_window_type() === 0)
+        .map(w => ({wmClass: w.get_wm_class(), title: w.get_title(), client: w.get_client_type(),
+            focused: w === global.display.focus_window}))""")
+
+
+def focus(wm_class):
+    return ev(f"""(() => {{ const w = global.get_window_actors().map(a => a.meta_window)
+        .filter(w => w.get_window_type() === 0)
+        .find(w => (w.get_wm_class() ?? '').startsWith({json.dumps(wm_class)}));
+        if (!w) return false; w.activate(global.get_current_time()); return true; }})()""")
+
+
+def wait_for(pred, timeout=20, step=0.25):
+    end = time.time() + timeout
+    while time.time() < end:
+        value = pred()
+        if value:
+            return value
+        time.sleep(step)
+    return None
+
+
+def describe(entries, depth=0):
+    lines = []
+    for e in entries:
+        pad = "  " * depth
+        if e == "---":
+            lines.append(pad + "---")
+            continue
+        mark = {0: "[ ] ", 1: "(*) ", 2: "[x] ", 4: "( ) "}.get(e.get("ornament"), "")
+        lines.append(f"{pad}{mark}{e['label']}{'' if e['sensitive'] else ' (insensitive)'}")
+        lines += describe(e.get("children") or [], depth + 1)
+    return lines
+
+
+def show_panel(title):
+    entries = dump()
+    log(f"--- panel for {title}: {[e['label'] for e in entries]}")
+    for e in entries:
+        log(f"[{e['label']}]")
+        log("\n".join("  " + line for line in describe(e["items"] or [])))
+    return entries
+
+
+def screenshot(name):
+    path = os.path.join(OUT, f"{name}.png")
+    env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}
+    env["DISPLAY"] = os.environ["GM_HOST_DISPLAY"]
+    r = subprocess.run(["/usr/bin/python3", os.path.join(HERE, "shot.py"), path],
+                       env=env, capture_output=True, text=True)
+    log(f"screenshot {path}: {r.stdout.strip() or r.stderr.strip()}")
+
+
+PROCS = []
+
+
+def launch(argv, extra_env=None):
+    env = dict(os.environ, **(extra_env or {}))
+    out = open(os.path.join(OUT, f"{os.path.basename(argv[0])}.log"), "w")
+    PROCS.append(subprocess.Popen(argv, env=env, stdout=out, stderr=subprocess.STDOUT))
+
+
+def menu_for(wm_class, title):
+    if not wait_for(lambda: any((w["wmClass"] or "").startswith(wm_class) for w in windows()), timeout=45):
+        log(f"FAIL {title}: no window with class {wm_class}; windows={windows()}")
+        return None
+    time.sleep(1.0)
+    focus(wm_class)
+    entries = wait_for(lambda: [e for e in dump() if e["items"] is not None] or None, timeout=15)
+    if not entries:
+        log(f"FAIL {title}: no menu rendered; panel={dump()}")
+        return None
+    time.sleep(0.5)  # let lazily loaded submenus land
+    return show_panel(title)
+
+
+def wait_for_shell():
+    def ready():
+        try:
+            return ev("1") == 1
+        except (GLib.Error, RuntimeError):
+            return False
+    if not wait_for(ready, timeout=30):
+        raise SystemExit("nested shell never accepted Eval")
+
+
+def window_count():
+    """Every mapped window, dialogs included (About boxes are dialogs, not normal windows)."""
+    return ev("global.get_window_actors().length")
+
+
+def check(title, path, observe):
+    """Activate `path` from the panel and wait for `observe()` to turn truthy."""
+    result = activate(path)
+    close_menus()
+    seen = wait_for(observe, timeout=10)
+    log(f"{'PASS' if seen else 'FAIL'} {title}: activate {' > '.join(path)} -> {result}; observed={seen!r}")
+    return bool(seen)
+
+
+def explore():
+    wait_for_shell()
+    here = os.path.dirname(os.path.abspath(__file__))
+    results = {}
+
+    # actions route: GTK4 hamburger menu built from compiled .ui + exported actions
+    launch(["nautilus", "--new-window"])
+    if menu_for("org.gnome.Nautilus", "Nautilus"):
+        before = window_count()
+        results["actions/Nautilus"] = check("actions/Nautilus", ["Files", "New Window"],
+                                            lambda: window_count() > before)
+        screenshot("nautilus")
+
+    # actions route, stateful radio action: the ornament must move after activation
+    launch(["gnome-calculator"])
+    if menu_for("org.gnome.Calculator", "Calculator"):
+        def advanced_on():
+            for e in dump():
+                for i in e["items"] or []:
+                    if isinstance(i, dict) and i.get("label") == "Fixed" and i.get("ornament") in (1, 2):
+                        return True
+            return False
+        results["actions/Calculator"] = check("actions/Calculator", ["Calculator", "Fixed"], advanced_on)
+        show_panel("Calculator after Fixed")
+
+    # gmenu route, render only: Transmission's menubar names win.* actions its window never
+    # exports (org.gtk.Actions.List is empty), so every item must render insensitive.
+    launch(["transmission-gtk"])
+    menu_for("com.transmissionbt.transmission", "Transmission")
+
+    # gmenu route with live actions: LibreOffice exports menubar and window actions
+    launch(["libreoffice", "--norestore", "--nologo"])
+    if menu_for("libreoffice", "LibreOffice"):
+        before = window_count()
+        results["gmenu/LibreOffice"] = check("gmenu/LibreOffice", ["Help", "About LibreOffice"],
+                                             lambda: window_count() > before)
+        screenshot("libreoffice")
+
+    # dbusmenu route: not here. Nested Mutter 46 segfaults in its Wayland dispatch as soon as an
+    # Xwayland window takes focus, with or without this extension (seen with Chrome and with
+    # tools/fake-dbusmenu-app.py). tools/dbusmenu-check.js covers that route instead.
+
+    log(f"SUMMARY {json.dumps(results)}")
+    log(json.dumps(windows()))
+
+
+if __name__ == "__main__":
+    try:
+        explore()
+    finally:
+        for p in PROCS:
+            p.terminate()
+        for p in PROCS:
+            try:
+                p.wait(5)
+            except subprocess.TimeoutExpired:
+                p.kill()
