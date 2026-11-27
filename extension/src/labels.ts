@@ -17,8 +17,18 @@ const MODIFIERS: Readonly<Record<string, string>> = {
     meta: 'Meta',
 };
 
+// Keys Chrome's dbusmenu sends as the character itself rather than a keysym name.
+const CHARACTER_KEYS: Readonly<Record<string, string>> = {
+    '\b': 'BackSpace',
+    '\t': 'Tab',
+    '\r': 'Return',
+    '\u001b': 'Escape',
+    ' ': 'Space',
+    '\u007f': 'Delete',
+};
+
 function keyName(key: string): string {
-    return key.length === 1 ? key.toUpperCase() : key.charAt(0).toUpperCase() + key.slice(1);
+    return CHARACTER_KEYS[key] ?? (key.length === 1 ? key.toUpperCase() : key.charAt(0).toUpperCase() + key.slice(1));
 }
 
 // GTK accelerator ("<Primary><Shift>n") -> "Ctrl+Shift+N".
