@@ -23,6 +23,12 @@ test('formatDbusShortcut uses the first chord', () => {
     assert.equal(formatDbusShortcut([]), null);
 });
 
+test('formatDbusShortcut names keys Chrome sends as control characters', () => {
+    assert.equal(formatDbusShortcut([['Shift', '\u001b']]), 'Shift+Escape');
+    assert.equal(formatDbusShortcut([['Control', 'Shift', '\u007f']]), 'Ctrl+Shift+Delete');
+    assert.equal(formatDbusShortcut([['Control', '+']]), 'Ctrl++');
+});
+
 test('parseXid reads the hex window id from X11 descriptions only', () => {
     assert.equal(parseXid('0x4a00003 (Chromium)'), 0x4a00003);
     assert.equal(parseXid('W12'), null);
