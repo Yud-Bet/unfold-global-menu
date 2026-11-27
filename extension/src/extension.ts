@@ -1,6 +1,6 @@
 import type Meta from 'gi://Meta';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
-import type {MenuSource} from './model.ts';
+import type {MenuSource, WindowId} from './model.ts';
 import {Controller, type Focus, type FocusTracker} from './controller.ts';
 import {actionsSource} from './sources/compiled.ts';
 import {dbusmenuSource} from './sources/dbusmenu.ts';
@@ -21,11 +21,7 @@ export default class GlobalMenuExtension extends Extension {
         const sources: MenuSource[] = [dbusmenuSource(registrar), gmenuSource, actionsSource()];
         const bar = new MenuBar();
         const controller = new Controller(sources, focusTracker(), state => bar.render(state));
-        registrar.onChanged(xid => {
-            const state = controller.state;
-            if (state.kind !== 'empty' && state.win.xid === xid)
-                controller.refresh();
-        });
+        registrar.onChanged(xid => controller.invalidate(win => win.xid === xid));
         controller.start();
         this.#registrar = registrar;
         this.#bar = bar;
@@ -48,6 +44,19 @@ function focusTracker(): FocusTracker {
     let shown: Meta.Window | null = null;
     let unmanagedId = 0;
     let listener: (() => void) | null = null;
+    // Every app window `focused` returned, so its close reaches `closed`.
+    const tracked = new Map<Meta.Window, number>();
+    let closed: ((id: WindowId) => void) | null = null;
+    const track = (win: Meta.Window) => {
+        if (tracked.has(win))
+            return;
+        const id = win.get_id() as WindowId;
+        tracked.set(win, win.connect('unmanaged', () => {
+            win.disconnect(tracked.get(win)!);
+            tracked.delete(win);
+            closed?.(id);
+        }));
+    };
     const show = (win: Meta.Window | null) => {
         if (win === shown)
             return;
@@ -65,7 +74,10 @@ function focusTracker(): FocusTracker {
                 return {kind: 'shell'};
             const win = appWindow(focusWindow);
             show(win);
-            return win ? {kind: 'app', win: readWindow(win)} : {kind: 'none'};
+            if (!win)
+                return {kind: 'none'};
+            track(win);
+            return {kind: 'app', win: readWindow(win)};
         },
         onChanged: changed => {
             listener = changed;
@@ -81,6 +93,15 @@ function focusTracker(): FocusTracker {
                 global.display.disconnect(id);
                 show(null);
                 listener = null;
+            };
+        },
+        onClosed: listener => {
+            closed = listener;
+            return () => {
+                for (const [win, id] of tracked)
+                    win.disconnect(id);
+                tracked.clear();
+                closed = null;
             };
         },
     };

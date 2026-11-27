@@ -175,6 +175,47 @@ def menu_for(wm_class, title):
     return show_panel(title)
 
 
+def focus_oldest(wm_class):
+    """Focus the first-opened window of a class, so repeated calls hit the same window."""
+    return ev(f"""(() => {{ const w = global.get_window_actors().map(a => a.meta_window)
+        .filter(w => w.get_window_type() === 0 && (w.get_wm_class() ?? '').startsWith({json.dumps(wm_class)}))
+        .sort((a, b) => a.get_stable_sequence() - b.get_stable_sequence())[0];
+        if (!w) return false; w.activate(global.get_current_time()); return true; }})()""")
+
+
+def has_button(label):
+    return any(e["label"] == label and e["items"] for e in dump())
+
+
+def check_refocus(title, wm_class, label, other_class, other_label, budget=0.1):
+    """Show a window's menu, switch away, switch back: the menu must come back from the
+    cache, within `budget` seconds and without a new `render loading` line in shell.log."""
+    shell_log = os.path.join(os.environ["GM_NESTED_DIR"], "shell.log")
+    for cls, lbl in ((wm_class, label), (other_class, other_label)):
+        focus_oldest(cls)
+        if not wait_for(lambda: has_button(lbl), timeout=15):
+            log(f"FAIL {title}: {lbl} menu never rendered for {cls}; panel={dump()}")
+            return False
+    time.sleep(0.5)
+    offset = os.path.getsize(shell_log)
+    start = time.monotonic()
+    focus_oldest(wm_class)
+    elapsed = None
+    while time.monotonic() - start < 2:
+        if has_button(label):
+            elapsed = time.monotonic() - start
+            break
+    time.sleep(0.5)
+    with open(shell_log, errors="replace") as f:
+        f.seek(offset)
+        loading = [line.strip() for line in f if "render loading" in line]
+    ok = elapsed is not None and elapsed <= budget and not loading
+    shown = "never" if elapsed is None else f"{elapsed * 1000:.0f}ms"
+    log(f"{'PASS' if ok else 'FAIL'} {title}: {label} shown after {shown} (budget {budget * 1000:.0f}ms); "
+        f"loading lines={loading}")
+    return ok
+
+
 def wait_for_shell():
     def ready():
         try:
@@ -236,6 +277,8 @@ def explore():
         results["gmenu/LibreOffice"] = check("gmenu/LibreOffice", ["Help", "About LibreOffice"],
                                              lambda: window_count() > before)
         screenshot("libreoffice")
+        results["cache/Nautilus"] = check_refocus("cache/Nautilus", "org.gnome.Nautilus", "Files",
+                                                  "libreoffice", "Help")
 
     # dbusmenu route: not here. Nested Mutter 46 segfaults in its Wayland dispatch as soon as an
     # Xwayland window takes focus, with or without this extension (seen with Chrome and with

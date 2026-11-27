@@ -37,8 +37,11 @@ export interface MenuHandle {
     readonly destroy: () => void;
 }
 
+export type WindowId = number & { readonly __brand: 'WindowId' };
+
 // What a source needs to know about a window, read once from Meta.Window at the boundary.
 export interface WindowInfo {
+    readonly id: WindowId;
     readonly pid: number;
     readonly xid: number | null; // null for native Wayland windows
     readonly wmClass: string | null;

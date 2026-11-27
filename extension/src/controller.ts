@@ -1,6 +1,6 @@
 // The one owner of BarState. Pure module: focus tracking and rendering are injected.
 
-import type {BarState, MenuHandle, MenuSource, WindowInfo} from './model.ts';
+import type {BarState, MenuHandle, MenuSource, WindowId, WindowInfo} from './model.ts';
 
 export type Focus =
     | { readonly kind: 'app'; readonly win: WindowInfo }
@@ -11,6 +11,8 @@ export interface FocusTracker {
     readonly focused: () => Focus;
     // Returns a function that disconnects the listener.
     readonly onChanged: (listener: () => void) => () => void;
+    // Fires when an app window that `focused` returned closes.
+    readonly onClosed: (listener: (id: WindowId) => void) => () => void;
 }
 
 // First non-null handle from the sources, tried in order. Stops early, destroying
@@ -40,7 +42,9 @@ export async function resolveFirst(
 export class Controller {
     #state: BarState = {kind: 'empty'};
     #generation = 0;
-    #disconnect: (() => void) | null = null;
+    #disconnect: Array<() => void> = [];
+    // Resolved menus by window, kept while the window is open so refocusing it is instant.
+    readonly #menus = new Map<WindowId, {readonly win: WindowInfo; readonly handle: MenuHandle}>();
     readonly #sources: readonly MenuSource[];
     readonly #focus: FocusTracker;
     readonly #render: (state: BarState) => void;
@@ -56,11 +60,11 @@ export class Controller {
     }
 
     start(): void {
-        this.#disconnect = this.#focus.onChanged(() => this.refresh());
+        this.#disconnect = [this.#focus.onChanged(() => this.refresh()), this.#focus.onClosed(id => this.#evict(id))];
         this.refresh();
     }
 
-    // Re-resolve the focused window's menu from scratch.
+    // Show the focused window's menu, from the cache or resolved from scratch.
     // Shell focus leaves the bar as is, so a click opening a menu does not tear it down.
     refresh(): void {
         const focus = this.#focus.focused();
@@ -72,6 +76,11 @@ export class Controller {
             return;
         }
         const win = focus.win;
+        const cached = this.#menus.get(win.id);
+        if (cached) {
+            this.#set({kind: 'menu', win, handle: cached.handle});
+            return;
+        }
         this.#set({kind: 'loading', win});
         const isCurrent = () => generation === this.#generation;
         void resolveFirst(this.#sources, win, isCurrent).then(handle => {
@@ -83,24 +92,41 @@ export class Controller {
                 this.#set({kind: 'none', win});
                 return;
             }
+            this.#menus.set(win.id, {win, handle});
             handle.onChanged(() => {
-                if (isCurrent())
+                if (this.#state.kind === 'menu' && this.#state.handle === handle)
                     this.#render(this.#state);
             });
             this.#set({kind: 'menu', win, handle});
         });
     }
 
+    // Drop cached menus of the matching windows; re-resolve the shown one if it matched.
+    invalidate(match: (win: WindowInfo) => boolean): void {
+        for (const [id, {win}] of this.#menus) {
+            if (match(win))
+                this.#evict(id);
+        }
+        if (this.#state.kind !== 'empty' && match(this.#state.win))
+            this.refresh();
+    }
+
     stop(): void {
         this.#generation++;
-        this.#disconnect?.();
-        this.#disconnect = null;
+        for (const disconnect of this.#disconnect)
+            disconnect();
+        this.#disconnect = [];
+        for (const id of [...this.#menus.keys()])
+            this.#evict(id);
         this.#set({kind: 'empty'});
     }
 
+    #evict(id: WindowId): void {
+        this.#menus.get(id)?.handle.destroy();
+        this.#menus.delete(id);
+    }
+
     #set(state: BarState): void {
-        if (this.#state.kind === 'menu')
-            this.#state.handle.destroy();
         this.#state = state;
         this.#render(state);
     }

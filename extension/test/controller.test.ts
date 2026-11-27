@@ -1,16 +1,51 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import type {BarState, MenuHandle, MenuSource, SourceName, WindowInfo} from '../src/model.ts';
-import {Controller, type Focus, resolveFirst} from '../src/controller.ts';
+import type {BarState, MenuHandle, MenuSource, SourceName, WindowId, WindowInfo} from '../src/model.ts';
+import {Controller, type Focus, type FocusTracker, resolveFirst} from '../src/controller.ts';
 
-const win = (appName: string): WindowInfo => ({pid: 1, xid: null, wmClass: null, appName, gtk: null});
-const app = (appName: string): Focus => ({kind: 'app', win: win(appName)});
+const idOf = (appName: string) => [...appName].reduce((n, c) => n * 31 + c.charCodeAt(0), 0) as WindowId;
+const win = (appName: string, xid: number | null = null): WindowInfo =>
+    ({id: idOf(appName), pid: 1, xid, wmClass: null, appName, gtk: null});
+const app = (appName: string, xid: number | null = null): Focus => ({kind: 'app', win: win(appName, xid)});
+const describe = (s: BarState) => s.kind === 'empty' ? 'empty' : `${s.kind} ${s.win.appName}`;
+const settle = () => new Promise(r => setTimeout(r, 0));
 
-function fakeHandle(source: SourceName, log: string[]): MenuHandle {
-    return {
-        source, items: () => [], activate: () => {}, aboutToShow: () => {}, onChanged: () => {},
-        destroy: () => log.push(`destroy ${source}`),
+function fakeFocus(initial: Focus) {
+    let focused = initial;
+    let changed = () => {};
+    let closed = (_id: WindowId) => {};
+    const tracker: FocusTracker = {
+        focused: () => focused,
+        onChanged: l => { changed = l; return () => {}; },
+        onClosed: l => { closed = l; return () => {}; },
     };
+    return {
+        tracker,
+        focus(next: Focus) {
+            focused = next;
+            changed();
+        },
+        close: (appName: string) => closed(idOf(appName)),
+    };
+}
+
+function fakeHandle(source: SourceName, log: string[], name: string = source): MenuHandle & {change: () => void} {
+    const listeners: Array<() => void> = [];
+    return {
+        source, items: () => [], activate: () => {}, aboutToShow: () => {}, onChanged: l => listeners.push(l),
+        destroy: () => log.push(`destroy ${name}`),
+        change: () => listeners.forEach(l => l()),
+    };
+}
+
+// Resolves every window to a handle named after it, logging resolves and destroys.
+function namedSource(log: string[], handles = new Map<string, ReturnType<typeof fakeHandle>>()): MenuSource {
+    return source('gmenu', async w => {
+        log.push(`resolve ${w.appName}`);
+        const handle = fakeHandle('gmenu', log, w.appName);
+        handles.set(w.appName, handle);
+        return handle;
+    });
 }
 
 function source(name: SourceName, result: (w: WindowInfo) => Promise<MenuHandle | null>): MenuSource {
@@ -32,65 +67,151 @@ test('a result for a stale generation is destroyed, not rendered', async () => {
     const log: string[] = [];
     const pending: Array<(h: MenuHandle) => void> = [];
     const slow = source('gmenu', () => new Promise(resolve => pending.push(resolve)));
-    let focused: Focus = app('First');
-    let onFocus = () => {};
+    const focus = fakeFocus(app('First'));
     const states: BarState[] = [];
-    const controller = new Controller([slow], {focused: () => focused, onChanged: l => { onFocus = l; return () => {}; }},
-        s => states.push(s));
+    const controller = new Controller([slow], focus.tracker, s => states.push(s));
 
     controller.start();
-    focused = app('Second');
-    onFocus();
+    focus.focus(app('Second'));
     pending[0](fakeHandle('gmenu', log)); // First's menu arrives late
     pending[1](fakeHandle('dbusmenu', log));
-    await new Promise(r => setTimeout(r, 0));
+    await settle();
 
     assert.deepEqual(log, ['destroy gmenu']);
-    assert.deepEqual(states.map(s => s.kind === 'empty' ? 'empty' : `${s.kind} ${s.win.appName}`),
-        ['loading First', 'loading Second', 'menu Second']);
+    assert.deepEqual(states.map(describe), ['loading First', 'loading Second', 'menu Second']);
 
-    focused = {kind: 'none'};
-    onFocus();
-    assert.deepEqual(log, ['destroy gmenu', 'destroy dbusmenu']);
+    focus.focus({kind: 'none'});
     assert.equal(controller.state.kind, 'empty');
 });
 
 test('a window with no menu gets the none state', async () => {
-    const controller = new Controller([source('gmenu', async () => null)],
-        {focused: () => app('Calc'), onChanged: () => () => {}}, () => {});
+    let resolves = 0;
+    const focus = fakeFocus(app('Calc'));
+    const controller = new Controller([source('gmenu', async () => { resolves++; return null; })],
+        focus.tracker, () => {});
     controller.start();
-    await new Promise(r => setTimeout(r, 0));
-    const state = controller.state;
-    assert.equal(state.kind, 'none');
+    await settle();
+    assert.equal(controller.state.kind, 'none');
+
+    focus.focus(app('Other'));
+    focus.focus(app('Calc'));
+    await settle();
+    assert.equal(controller.state.kind, 'none');
+    assert.equal(resolves, 3);
 });
 
-test('shell focus keeps the menu and its handle; none clears it; an app switch re-resolves', async () => {
+test('shell focus keeps the menu; none clears the bar but keeps cached handles', async () => {
     const log: string[] = [];
-    let focused: Focus = app('Editor');
-    let onFocus = () => {};
+    const focus = fakeFocus(app('Editor'));
     const states: string[] = [];
-    const controller = new Controller([source('gmenu', async w => fakeHandle(w.appName === 'Editor' ? 'gmenu' : 'actions', log))],
-        {focused: () => focused, onChanged: l => { onFocus = l; return () => {}; }},
-        s => states.push(s.kind === 'empty' ? 'empty' : `${s.kind} ${s.win.appName}`));
-    const settle = () => new Promise(r => setTimeout(r, 0));
+    const controller = new Controller([namedSource(log)], focus.tracker, s => states.push(describe(s)));
 
     controller.start();
     await settle();
     const menu = controller.state;
 
-    focused = {kind: 'shell'};
-    onFocus();
+    focus.focus({kind: 'shell'});
     await settle();
     assert.equal(controller.state, menu);
-    assert.deepEqual(log, []);
 
-    focused = app('Terminal');
-    onFocus();
+    focus.focus(app('Terminal'));
     await settle();
-    assert.deepEqual(log, ['destroy gmenu']);
-
-    focused = {kind: 'none'};
-    onFocus();
-    assert.deepEqual(log, ['destroy gmenu', 'destroy actions']);
+    focus.focus({kind: 'none'});
+    assert.deepEqual(log, ['resolve Editor', 'resolve Terminal']);
     assert.deepEqual(states, ['loading Editor', 'menu Editor', 'loading Terminal', 'menu Terminal', 'empty']);
+});
+
+test('refocusing a window shows its cached menu at once, without resolving again', async () => {
+    const log: string[] = [];
+    const focus = fakeFocus(app('A'));
+    const states: string[] = [];
+    const controller = new Controller([namedSource(log)], focus.tracker, s => states.push(describe(s)));
+
+    controller.start();
+    await settle();
+    focus.focus(app('B'));
+    await settle();
+    focus.focus(app('A'));
+    assert.deepEqual(states, ['loading A', 'menu A', 'loading B', 'menu B', 'menu A']);
+    assert.deepEqual(log, ['resolve A', 'resolve B']);
+});
+
+test('closing a window destroys its menu; reopening it resolves again', async () => {
+    const log: string[] = [];
+    const focus = fakeFocus(app('A'));
+    const controller = new Controller([namedSource(log)], focus.tracker, () => {});
+
+    controller.start();
+    await settle();
+    focus.focus(app('B'));
+    await settle();
+    focus.close('A');
+    assert.deepEqual(log, ['resolve A', 'resolve B', 'destroy A']);
+
+    focus.focus(app('A'));
+    await settle();
+    assert.deepEqual(log, ['resolve A', 'resolve B', 'destroy A', 'resolve A']);
+    assert.equal(describe(controller.state), 'menu A');
+});
+
+test('invalidate re-resolves the shown window and only evicts a background one', async () => {
+    const log: string[] = [];
+    const focus = fakeFocus(app('A', 1));
+    const states: string[] = [];
+    const controller = new Controller([namedSource(log)], focus.tracker, s => states.push(describe(s)));
+
+    controller.start();
+    await settle();
+    focus.focus(app('B', 2));
+    await settle();
+    states.length = 0;
+    log.length = 0;
+
+    controller.invalidate(w => w.xid === 2);
+    await settle();
+    assert.deepEqual(log, ['destroy B', 'resolve B']);
+    assert.deepEqual(states, ['loading B', 'menu B']);
+
+    controller.invalidate(w => w.xid === 1);
+    assert.deepEqual(log, ['destroy B', 'resolve B', 'destroy A']);
+    assert.deepEqual(states, ['loading B', 'menu B']);
+
+    focus.focus(app('A', 1));
+    await settle();
+    assert.deepEqual(log, ['destroy B', 'resolve B', 'destroy A', 'resolve A']);
+});
+
+test('a menu change renders only while that menu is shown', async () => {
+    const log: string[] = [];
+    const handles = new Map<string, ReturnType<typeof fakeHandle>>();
+    const focus = fakeFocus(app('A'));
+    const states: string[] = [];
+    const controller = new Controller([namedSource(log, handles)], focus.tracker, s => states.push(describe(s)));
+
+    controller.start();
+    await settle();
+    focus.focus(app('B'));
+    await settle();
+    focus.focus(app('A'));
+    focus.focus(app('B'));
+    states.length = 0;
+
+    handles.get('A')!.change();
+    assert.deepEqual(states, []);
+    handles.get('B')!.change();
+    assert.deepEqual(states, ['menu B']);
+});
+
+test('stop destroys every cached menu', async () => {
+    const log: string[] = [];
+    const focus = fakeFocus(app('A'));
+    const controller = new Controller([namedSource(log)], focus.tracker, () => {});
+
+    controller.start();
+    await settle();
+    focus.focus(app('B'));
+    await settle();
+    controller.stop();
+    assert.deepEqual(log.filter(l => l.startsWith('destroy')).sort(), ['destroy A', 'destroy B']);
+    assert.equal(controller.state.kind, 'empty');
 });

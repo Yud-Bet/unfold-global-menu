@@ -2,7 +2,7 @@
 
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
-import type {WindowInfo} from './model.ts';
+import type {WindowId, WindowInfo} from './model.ts';
 import {parseXid} from './xid.ts';
 
 const APP_WINDOW_TYPES = new Set([
@@ -26,6 +26,7 @@ export function readWindow(win: Meta.Window): WindowInfo {
     const busName = win.get_gtk_unique_bus_name();
     const app = Shell.WindowTracker.get_default().get_window_app(win);
     return {
+        id: win.get_id() as WindowId,
         pid: win.get_pid(),
         xid: win.get_client_type() === Meta.WindowClientType.X11 ? parseXid(win.get_description()) : null,
         wmClass: win.get_wm_class(),
