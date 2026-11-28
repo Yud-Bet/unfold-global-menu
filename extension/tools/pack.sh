@@ -4,7 +4,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 stage=build/stage
-rm -rf "$stage"
+# Start from an empty build/, so a zip under an old uuid cannot linger beside the new one.
+rm -rf build
 mkdir -p "$stage"
 cp -r dist/. metadata.json stylesheet.css "$stage/"
 extra=$(cd "$stage" && for f in *; do
