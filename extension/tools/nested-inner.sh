@@ -6,7 +6,7 @@ sh "$here/pack.sh" >/dev/null && gnome-extensions install --force "$here"/../bui
 kit="$XDG_DATA_HOME/gnome-shell/extensions/global-menu-testkit@local"
 mkdir -p "$kit" && cp "$here/testkit/metadata.json" "$here/testkit/extension.js" "$kit/"
 gsettings set org.gnome.shell disable-user-extensions false
-gsettings set org.gnome.shell enabled-extensions "${GM_EXTENSIONS:-['global-menu@local', 'global-menu-testkit@local']}"
+gsettings set org.gnome.shell enabled-extensions "${GM_EXTENSIONS:-['global-menu@yud-bet', 'global-menu-testkit@local']}"
 gsettings set org.gnome.shell welcome-dialog-last-shown-version '999'
 gsettings set org.gnome.desktop.interface enable-animations false
 
