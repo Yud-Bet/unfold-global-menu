@@ -18,6 +18,20 @@ Some GTK3 apps build a plain `GtkMenuBar` and export nothing, for example SWT ap
 
 The extension supports GNOME Shell 46. Menus work best for X11 and Xwayland windows. Native Wayland windows get a menu only from the two GTK sources.
 
+## How it compares
+
+Other GNOME global menu extensions, as their own READMEs and extensions.gnome.org listings described them in November 2026:
+
+| | Unfold Global Menu | [Global Menu (Orbit)](https://github.com/Unmade760/orbit-global-menu) | [Global Menu for GNOME](https://github.com/ShiroOSL/global-menu-for-gnome) | [Fildem](https://github.com/gonzaarcr/fildem) |
+| --- | --- | --- | --- | --- |
+| GNOME Shell | 46 | 48 to 51 | 47 to 51 | Not stated |
+| Extra install | None. An optional GTK module covers SWT apps. | Optional daemon, needed for menus that apps export | None | Required external program |
+| Menus apps export (dbusmenu, GMenuModel) | Yes, with a built-in registrar | Yes, through the daemon | Not stated | Yes, through `appmenu-gtk-module` |
+| GTK4 and libadwaita apps with only a hamburger menu | Real menus, read from the app's compiled menu definitions | Shortcut-based menu for 292 known apps | Fixed File, Edit, View, Go, Window, Help menus | Not stated |
+| Other menus | None | Shortcut menus, then a generic window menu | Custom menus of shell commands or shortcuts | HUD search on Alt+Space (Xorg) |
+
+Pick Orbit or Global Menu for GNOME if you run GNOME 47 or later. Pick this extension on GNOME 46, or if you want the real menus of libadwaita apps.
+
 ## Requirements
 
 - GNOME Shell 46
