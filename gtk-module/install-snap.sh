@@ -20,7 +20,9 @@ snap=$1
 dir="$HOME/snap/$snap/common/global-menu"
 make -s
 mkdir -p "$dir" "$apps"
-cp libglobal-menu-gtk-module.so "$dir/"
+# Replace by rename: a running app keeps its mapping of the old file instead of crashing.
+cp libglobal-menu-gtk-module.so "$dir/.libglobal-menu-gtk-module.so.new"
+mv -f "$dir/.libglobal-menu-gtk-module.so.new" "$dir/libglobal-menu-gtk-module.so"
 cat >"$dir/launch" <<EOF
 #!/bin/sh
 GTK_MODULES="$dir/libglobal-menu-gtk-module.so\${GTK_MODULES:+:\$GTK_MODULES}" exec /snap/bin/"\$@"
