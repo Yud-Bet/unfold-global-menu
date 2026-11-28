@@ -1,6 +1,6 @@
 # Unfold Global Menu
 
-A global menu bar for GNOME Shell 46 (Ubuntu 24.04 LTS). It shows the focused app's menus in the top panel, like the macOS menu bar. Click **File**, **Edit**, or any other top-level item in the panel to open that menu of the focused app.
+A global menu bar for GNOME Shell 46 to 51 (Ubuntu 24.04 LTS to 26.10). It shows the focused app's menus in the top panel, like the macOS menu bar. Click **File**, **Edit**, or any other top-level item in the panel to open that menu of the focused app.
 
 The name comes from the feature most global menus lack. It unfolds the hamburger menu of GTK4 and libadwaita apps into the top panel as a real menu bar. It needs no separate registrar or daemon.
 
@@ -16,7 +16,7 @@ The extension owns `com.canonical.AppMenu.Registrar`, so you don't need a separa
 
 Some GTK3 apps build a plain `GtkMenuBar` and export nothing, for example SWT apps such as DBeaver and Eclipse. For these apps, install the optional GTK module in [gtk-module/](gtk-module/). The module exports the menu bar as dbusmenu. While the panel shows the app's menu, the module hides the menu bar inside the app window.
 
-The extension supports GNOME Shell 46. Menus work best for X11 and Xwayland windows. Native Wayland windows get a menu only from the two GTK sources.
+The extension supports GNOME Shell 46 to 51. Menus work best for X11 and Xwayland windows. Native Wayland windows get a menu only from the two GTK sources.
 
 ## How it compares
 
@@ -24,17 +24,18 @@ Other GNOME global menu extensions, as their own READMEs and extensions.gnome.or
 
 | | Unfold Global Menu | [Global Menu (Orbit)](https://github.com/Unmade760/orbit-global-menu) | [Global Menu for GNOME](https://github.com/ShiroOSL/global-menu-for-gnome) | [Fildem](https://github.com/gonzaarcr/fildem) |
 | --- | --- | --- | --- | --- |
-| GNOME Shell | 46 | 48 to 51 | 47 to 51 | Not stated |
+| GNOME Shell | 46 to 51 | 48 to 51 | 47 to 51 | Not stated |
 | Extra install | None. An optional GTK module covers SWT apps. | Optional daemon, needed for menus that apps export | None | Required external program |
 | Menus apps export (dbusmenu, GMenuModel) | Yes, with a built-in registrar | Yes, through the daemon | Not stated | Yes, through `appmenu-gtk-module` |
 | GTK4 and libadwaita apps with only a hamburger menu | Real menus, read from the app's compiled menu definitions | Shortcut-based menu for 292 known apps | Fixed File, Edit, View, Go, Window, Help menus | Not stated |
 | Other menus | None | Shortcut menus, then a generic window menu | Custom menus of shell commands or shortcuts | HUD search on Alt+Space (Xorg) |
 
-Pick Orbit or Global Menu for GNOME if you run GNOME 47 or later. Pick this extension on GNOME 46, or if you want the real menus of libadwaita apps.
+All three cover GNOME 48 to 51. Pick this extension on GNOME 46, or if you want the real menus of libadwaita apps.
 
 ## Requirements
 
-- GNOME Shell 46
+- GNOME Shell 46 to 51
+- For the menus of GTK4 and libadwaita apps: the `gresource` command. Ubuntu ships it in `libglib2.0-bin`. Fedora ships it only in `glib2-devel`, so install that package there.
 - To build the extension: Node.js and npm
 - To build the GTK module: a C compiler, `make`, `pkg-config`, and `libgtk-3-dev`. To build the `.deb` package, also `dpkg-deb`.
 - For `probe/menu_probe.py`: Python 3 with PyGObject and AT-SPI
