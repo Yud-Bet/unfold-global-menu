@@ -6,6 +6,7 @@ import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
+import * as BoxPointer from 'resource:///org/gnome/shell/ui/boxpointer.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
@@ -125,8 +126,10 @@ export class MenuBar {
         if (entry.kind === 'label') {
             const button = new PanelMenu.Button(0.0, 'global-menu', entry.items.length === 0);
             button.add_child(new St.Label({text: entry.appName, style_class: 'global-menu-app', y_align: Clutter.ActorAlign.CENTER}));
-            if (entry.items.length > 0)
+            if (entry.items.length > 0) {
                 (button.menu as PopupMenu.PopupMenu).setSourceAlignment(0);
+                switchInstantly(button.menu as PopupMenu.PopupMenu);
+            }
             for (const item of entry.items) {
                 const menuItem = new PopupMenu.PopupMenuItem(item.label);
                 menuItem.setSensitive(item.run !== null);
@@ -147,6 +150,7 @@ export class MenuBar {
         const menu = button.menu as PopupMenu.PopupMenu;
         // Hang the menu from the button's left edge, like a menu bar, instead of centering it.
         menu.setSourceAlignment(0);
+        switchInstantly(menu);
         onOpenChanged(menu, open => (open ? handle.aboutToShow(top.id) : handle.closed(top.id)));
         const cascade = new Cascade(menu, handle);
         cascade.fill(top.children);
@@ -169,6 +173,19 @@ export class MenuBar {
 function onOpenChanged(menu: PopupMenu.PopupMenuBase, listener: (open: boolean) => void): void {
     (menu as unknown as {connect: (s: string, cb: (m: unknown, open: boolean) => void) => number})
         .connect('open-state-changed', (_m, open) => listener(open));
+}
+
+// The panel's menu manager fades one menu out and the next in when the pointer moves to another
+// button. Our menus hang from adjacent buttons and overlap, so a quick sweep across the bar stacks
+// half-faded menus. Switch at once instead, like a menu bar. FADE is the manager's switch animation.
+function switchInstantly(menu: PopupMenu.PopupMenu): void {
+    type Animate = (animate: BoxPointer.PopupAnimation) => void;
+    const m = menu as unknown as {open: Animate; close: Animate};
+    const open = m.open.bind(menu);
+    const close = m.close.bind(menu);
+    const instant = (a: BoxPointer.PopupAnimation) => (a === BoxPointer.PopupAnimation.FADE ? BoxPointer.PopupAnimation.NONE : a);
+    m.open = a => open(instant(a));
+    m.close = a => close(instant(a));
 }
 
 const ORNAMENTS = {
