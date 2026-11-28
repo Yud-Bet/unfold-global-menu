@@ -27,7 +27,7 @@ export async function resolveFirst(
         try {
             handle = await source.resolve(win);
         } catch (e) {
-            console.error(`global-menu: ${source.name} failed for ${win.appName}`, e);
+            console.error(`unfold-global-menu: ${source.name} failed for ${win.appName}`, e);
         }
         if (!isCurrent()) {
             handle?.destroy();

@@ -11,7 +11,7 @@ import {snapLabelItems} from './ui/snapitems.ts';
 import {refreshSnapModules} from './snapsetup.ts';
 import {appWindow, readWindow} from './window.ts';
 
-export default class GlobalMenuExtension extends Extension {
+export default class UnfoldGlobalMenuExtension extends Extension {
     #registrar: Registrar | null = null;
     #bar: MenuBar | null = null;
     #controller: Controller | null = null;

@@ -96,7 +96,7 @@ export class MenuBar {
             const signature = signatureOf(entry);
             if (!shown) {
                 const button = this.#create(entry, signature);
-                Main.panel.addToStatusArea(`global-menu-${this.#nextRole++}`, button, first + i, 'left');
+                Main.panel.addToStatusArea(`unfold-global-menu-${this.#nextRole++}`, button, first + i, 'left');
                 return;
             }
             box.set_child_at_index(shown.button.container, first + i);
@@ -124,8 +124,8 @@ export class MenuBar {
 
     #create(entry: Entry, signature: string): PanelMenu.Button {
         if (entry.kind === 'label') {
-            const button = new PanelMenu.Button(0.0, 'global-menu', entry.items.length === 0);
-            button.add_child(new St.Label({text: entry.appName, style_class: 'global-menu-app', y_align: Clutter.ActorAlign.CENTER}));
+            const button = new PanelMenu.Button(0.0, 'unfold-global-menu', entry.items.length === 0);
+            button.add_child(new St.Label({text: entry.appName, style_class: 'unfold-global-menu-app', y_align: Clutter.ActorAlign.CENTER}));
             if (entry.items.length > 0) {
                 (button.menu as PopupMenu.PopupMenu).setSourceAlignment(0);
                 switchInstantly(button.menu as PopupMenu.PopupMenu);
@@ -164,7 +164,7 @@ export class MenuBar {
             : state.kind === 'empty' ? 'empty'
                 : `${state.kind} ${state.win.appName}${state.kind === 'none' ? ` (xid ${state.win.xid ?? 'none'}, gtk ${state.win.gtk ? 'props' : 'no props'})` : ''}`;
         if (text !== this.#logged)
-            console.log(`global-menu: render ${text}`);
+            console.log(`unfold-global-menu: render ${text}`);
         this.#logged = text;
     }
 }
@@ -289,7 +289,7 @@ class Cascade {
                     entry.setOrnament(ORNAMENTS[item.toggle.type][Number(item.toggle.on)]);
                 if (item.accel) {
                     entry.add_child(new St.Label({
-                        text: item.accel, style_class: 'global-menu-accel', opacity: 140, x_expand: true, x_align: Clutter.ActorAlign.END,
+                        text: item.accel, style_class: 'unfold-global-menu-accel', opacity: 140, x_expand: true, x_align: Clutter.ActorAlign.END,
                     }));
                 }
                 entry.setSensitive(item.enabled);

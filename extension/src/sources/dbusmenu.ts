@@ -39,7 +39,7 @@ class DbusMenu implements MenuHandle {
 
     readonly activate = (id: MenuItemId) => {
         this.#call('Event', new GLib.Variant('(isvu)', [Number(id), 'clicked', new GLib.Variant('i', 0), 0]), '()')
-            .catch(e => console.error(`global-menu: dbusmenu Event ${id} failed`, e));
+            .catch(e => console.error(`unfold-global-menu: dbusmenu Event ${id} failed`, e));
     };
 
     readonly aboutToShow = (id: MenuItemId) => {
@@ -110,7 +110,7 @@ class DbusMenu implements MenuHandle {
     }
 
     #refetch(): void {
-        this.fetch().then(() => this.prefetch()).catch(e => console.error('global-menu: dbusmenu GetLayout failed', e));
+        this.fetch().then(() => this.prefetch()).catch(e => console.error('unfold-global-menu: dbusmenu GetLayout failed', e));
     }
 
     #call(method: string, args: GLib.Variant, reply: string): Promise<GLib.Variant> {
@@ -139,7 +139,7 @@ export function dbusmenuSource(registrar: Registrar): MenuSource {
                 await menu.prefetch();
             } catch (e) {
                 if (registered) // an unregistered guess failing is the common case
-                    console.error(`global-menu: dbusmenu GetLayout failed for ${win.appName}`, e);
+                    console.error(`unfold-global-menu: dbusmenu GetLayout failed for ${win.appName}`, e);
             }
             if (menu.items().length === 0) {
                 menu.destroy();

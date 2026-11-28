@@ -19,14 +19,14 @@ test('rewriteDesktopEntry launches through the module launcher and marks the ent
         'Exec=/snap/bin/dbeaver-ce --new',
         '',
     ].join('\n');
-    assert.equal(rewriteDesktopEntry(entry, '/home/u/snap/dbeaver-ce/common/global-menu/launch', 'dbeaver-ce'), [
+    assert.equal(rewriteDesktopEntry(entry, '/home/u/snap/dbeaver-ce/common/unfold-global-menu/launch', 'dbeaver-ce'), [
         '[Desktop Entry]',
-        'X-GlobalMenuModule=dbeaver-ce',
+        'X-UnfoldGlobalMenuModule=dbeaver-ce',
         'Name=dbeaver-ce',
-        'Exec=env BAMF_DESKTOP_FILE_HINT=/var/lib/snapd/desktop/applications/dbeaver-ce_dbeaver-ce.desktop /home/u/snap/dbeaver-ce/common/global-menu/launch dbeaver-ce %U',
+        'Exec=env BAMF_DESKTOP_FILE_HINT=/var/lib/snapd/desktop/applications/dbeaver-ce_dbeaver-ce.desktop /home/u/snap/dbeaver-ce/common/unfold-global-menu/launch dbeaver-ce %U',
         '',
         '[Desktop Action new]',
-        'Exec=/home/u/snap/dbeaver-ce/common/global-menu/launch dbeaver-ce --new',
+        'Exec=/home/u/snap/dbeaver-ce/common/unfold-global-menu/launch dbeaver-ce --new',
         '',
     ].join('\n'));
 });

@@ -2,7 +2,7 @@
 # also loads inside snaps and flatpaks whose runtime differs from the build host.
 CFLAGS ?= -O2 -g -Wall -Wextra -Wno-unused-parameter
 PKGS = gtk+-3.0 gdk-x11-3.0
-LIB = libglobal-menu-gtk-module.so
+LIB = libunfold-global-menu-gtk-module.so
 
 prefix ?= /usr
 libdir ?= $(shell pkg-config --variable=libdir gtk+-3.0)
@@ -12,34 +12,34 @@ generatordir = $(prefix)/lib/systemd/user-environment-generators
 VERSION ?= 0.1.0
 ARCH = $(shell dpkg --print-architecture 2>/dev/null)
 MAINTAINER ?= $(shell git config user.name) <$(shell git config user.email)>
-DEB = global-menu-gtk-module_$(VERSION)_$(ARCH).deb
+DEB = unfold-global-menu-gtk-module_$(VERSION)_$(ARCH).deb
 
-$(LIB): global-menu-module.c
+$(LIB): unfold-global-menu-module.c
 	$(CC) $(CFLAGS) -fPIC -shared $(shell pkg-config --cflags $(PKGS)) -o $@ $< $(shell pkg-config --libs $(PKGS)) -Wl,--as-needed
 
 # The generator puts the module in GTK_MODULES for every GTK3 app of the next session.
 install: $(LIB)
 	install -Dm644 $(LIB) $(DESTDIR)$(moduledir)/$(LIB)
-	install -Dm755 global-menu-gtk-module.env $(DESTDIR)$(generatordir)/80-global-menu-gtk-module
+	install -Dm755 unfold-global-menu-gtk-module.env $(DESTDIR)$(generatordir)/80-unfold-global-menu-gtk-module
 
 uninstall:
-	rm -f $(DESTDIR)$(moduledir)/$(LIB) $(DESTDIR)$(generatordir)/80-global-menu-gtk-module
+	rm -f $(DESTDIR)$(moduledir)/$(LIB) $(DESTDIR)$(generatordir)/80-unfold-global-menu-gtk-module
 
 deb: $(LIB)
 	rm -rf build/deb
 	$(MAKE) install DESTDIR=build/deb
 	mkdir -p build/deb/DEBIAN
 	printf '%s\n' \
-		'Package: global-menu-gtk-module' \
+		'Package: unfold-global-menu-gtk-module' \
 		'Version: $(VERSION)' \
 		'Architecture: $(ARCH)' \
 		'Maintainer: $(MAINTAINER)' \
 		'Depends: libc6, libgtk-3-0 (>= 3.22)' \
 		'Section: x11' \
 		'Priority: optional' \
-		'Description: GTK3 module exporting plain menu bars for the Global Menu extension' \
+		'Description: GTK3 module exporting plain menu bars for the Unfold Global Menu extension' \
 		' Exports the GtkMenuBar of GTK3 apps that build one themselves, such as' \
-		' SWT apps (DBeaver, Eclipse), as com.canonical.dbusmenu so the Global Menu' \
+		' SWT apps (DBeaver, Eclipse), as com.canonical.dbusmenu so the Unfold Global Menu' \
 		' GNOME Shell extension can show it in the top panel.' \
 		>build/deb/DEBIAN/control
 	dpkg-deb --root-owner-group --build build/deb $(DEB)

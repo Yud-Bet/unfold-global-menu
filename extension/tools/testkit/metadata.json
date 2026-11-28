@@ -1,6 +1,6 @@
 {
-  "uuid": "global-menu-testkit@local",
-  "name": "Global Menu test kit",
+  "uuid": "unfold-global-menu-testkit@local",
+  "name": "Unfold Global Menu test kit",
   "description": "Nested-shell test helper: turns on unsafe mode so org.gnome.Shell.Eval works. Never install in a real session.",
   "shell-version": ["46"]
 }

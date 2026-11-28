@@ -3,10 +3,10 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 sh "$here/pack.sh" >/dev/null && gnome-extensions install --force "$here"/../build/*.shell-extension.zip
-kit="$XDG_DATA_HOME/gnome-shell/extensions/global-menu-testkit@local"
+kit="$XDG_DATA_HOME/gnome-shell/extensions/unfold-global-menu-testkit@local"
 mkdir -p "$kit" && cp "$here/testkit/metadata.json" "$here/testkit/extension.js" "$kit/"
 gsettings set org.gnome.shell disable-user-extensions false
-gsettings set org.gnome.shell enabled-extensions "${GM_EXTENSIONS:-['global-menu@yud-bet', 'global-menu-testkit@local']}"
+gsettings set org.gnome.shell enabled-extensions "${GM_EXTENSIONS:-['unfold-global-menu@yud-bet', 'unfold-global-menu-testkit@local']}"
 gsettings set org.gnome.shell welcome-dialog-last-shown-version '999'
 gsettings set org.gnome.desktop.interface enable-animations false
 
@@ -26,7 +26,7 @@ if [ "${GM_BACKEND:-wayland}" = x11 ]; then
     shell=$!
     trap 'kill $shell $fake_systemd 2>/dev/null; wait $shell 2>/dev/null || true; kill $xserver 2>/dev/null' EXIT INT TERM
 else
-    wl="global-menu-wl-$$"
+    wl="unfold-global-menu-wl-$$"
     marker="$GM_NESTED_DIR/.started"
     touch "$marker"
     MUTTER_DEBUG_DUMMY_MODE_SPECS=${MUTTER_DEBUG_DUMMY_MODE_SPECS:-1280x800} \

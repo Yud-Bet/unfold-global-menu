@@ -8,7 +8,7 @@
 // and the window advertises its unique bus name in _GTK_UNIQUE_BUS_NAME, which
 // Mutter reads; the shell finds the menu from the window alone.
 //
-// Load with GTK_MODULES=/abs/path/libglobal-menu-gtk-module.so (an absolute path
+// Load with GTK_MODULES=/abs/path/libunfold-global-menu-gtk-module.so (an absolute path
 // works inside a snap; put the file under ~/snap/<name>/ where the snap may map it).
 
 #include <gtk/gtk.h>
@@ -497,7 +497,7 @@ static void export_menubar(GtkWidget *menubar) {
     g_autoptr(GError) error = NULL;
     e->registration = g_dbus_connection_register_object(bus, e->path, iface_info, &VTABLE, e, NULL, &error);
     if (!e->registration) {
-        g_warning("global-menu: cannot export %s: %s", e->path, error->message);
+        g_warning("unfold-global-menu: cannot export %s: %s", e->path, error->message);
         g_hash_table_destroy(e->items);
         g_hash_table_destroy(e->watched);
         g_ptr_array_free(e->shown, TRUE);
@@ -528,14 +528,14 @@ G_MODULE_EXPORT void gtk_module_init(gint *argc, gchar ***argv) {
     g_autoptr(GError) error = NULL;
     bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &error);
     if (!bus) {
-        g_warning("global-menu: no session bus: %s", error->message);
+        g_warning("unfold-global-menu: no session bus: %s", error->message);
         return;
     }
     GDBusNodeInfo *node = g_dbus_node_info_new_for_xml(INTROSPECTION, NULL);
     iface_info = g_dbus_interface_info_ref(node->interfaces[0]);
     g_dbus_node_info_unref(node);
-    export_quark = g_quark_from_static_string("global-menu-export");
-    id_quark = g_quark_from_static_string("global-menu-id");
+    export_quark = g_quark_from_static_string("unfold-global-menu-export");
+    id_quark = g_quark_from_static_string("unfold-global-menu-id");
     hook_menubar_size(); // also registers GtkWidget's signals, which modules load before
     g_signal_add_emission_hook(g_signal_lookup("map", GTK_TYPE_WIDGET), 0, on_map, NULL, NULL);
     g_bus_watch_name_on_connection(bus, "com.canonical.AppMenu.Registrar", G_BUS_NAME_WATCHER_FLAGS_NONE,

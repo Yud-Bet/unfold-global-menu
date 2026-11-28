@@ -101,7 +101,7 @@ export class Registrar {
         if (mode === this.#mode)
             return;
         this.#mode = mode;
-        console.log(`global-menu: registrar ${mode === 'local' ? 'owned by us' : 'owned by another process'}`);
+        console.log(`unfold-global-menu: registrar ${mode === 'local' ? 'owned by us' : 'owned by another process'}`);
         if (mode === 'remote' && !this.#remoteSub) {
             this.#windows.clear();
             this.#remoteSub = this.#bus.signal_subscribe(NAME, NAME, null, PATH, null, Gio.DBusSignalFlags.NONE,

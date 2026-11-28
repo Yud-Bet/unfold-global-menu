@@ -7,7 +7,7 @@
 #   Without: run until the nested window is closed.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-base=${GM_NESTED_DIR:-${TMPDIR:-/tmp}/global-menu-nested}
+base=${GM_NESTED_DIR:-${TMPDIR:-/tmp}/unfold-global-menu-nested}
 mkdir -p "$base/config" "$base/data" "$base/cache"
 # Set before dbus-run-session so the private bus and the dconf service it activates inherit them.
 export XDG_CONFIG_HOME="$base/config" XDG_DATA_HOME="$base/data" XDG_CACHE_HOME="$base/cache" GM_NESTED_DIR="$base"

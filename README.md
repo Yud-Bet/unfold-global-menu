@@ -1,6 +1,8 @@
-# Global Menu
+# Unfold Global Menu
 
-A GNOME Shell extension that shows the focused window's application menu in the top panel, like the macOS menu bar. Click **File**, **Edit**, or any other top-level item in the panel to open that menu of the focused app.
+A global menu bar for GNOME Shell 46 (Ubuntu 24.04 LTS). It shows the focused app's menus in the top panel, like the macOS menu bar. Click **File**, **Edit**, or any other top-level item in the panel to open that menu of the focused app.
+
+The name comes from the feature most global menus lack. It unfolds the hamburger menu of GTK4 and libadwaita apps into the top panel as a real menu bar. It needs no separate registrar or daemon.
 
 The extension reads menus from three sources. It tries them in this order and uses the first one that has a menu for the window.
 
@@ -35,20 +37,20 @@ Run the commands from the repository root.
    cd extension && npm ci
    ```
 
-   `npm ci` installs the build tools, compiles the extension, packs it into `extension/build/global-menu@yud-bet.shell-extension.zip`, and installs the zip with `gnome-extensions install`. The extension goes to `~/.local/share/gnome-shell/extensions/global-menu@yud-bet`, or to `$XDG_DATA_HOME/gnome-shell/extensions/global-menu@yud-bet` when `XDG_DATA_HOME` is set.
+   `npm ci` installs the build tools, compiles the extension, packs it into `extension/build/unfold-global-menu@yud-bet.shell-extension.zip`, and installs the zip with `gnome-extensions install`. The extension goes to `~/.local/share/gnome-shell/extensions/unfold-global-menu@yud-bet`, or to `$XDG_DATA_HOME/gnome-shell/extensions/unfold-global-menu@yud-bet` when `XDG_DATA_HOME` is set.
 
 2. Restart GNOME Shell so that it finds the new extension. On Wayland, log out and log in again. On X11, press <kbd>Alt</kbd>+<kbd>F2</kbd>, type `r`, and press <kbd>Enter</kbd>.
 
 3. Enable the extension:
 
    ```bash
-   gnome-extensions enable global-menu@yud-bet
+   gnome-extensions enable unfold-global-menu@yud-bet
    ```
 
 To install the extension on another computer, copy the zip there and install it:
 
 ```bash
-gnome-extensions install global-menu@yud-bet.shell-extension.zip
+gnome-extensions install unfold-global-menu@yud-bet.shell-extension.zip
 ```
 
 Then restart GNOME Shell and enable the extension, as in steps 2 and 3.
@@ -66,7 +68,7 @@ make -C gtk-module deb
 ```
 
 ```bash
-sudo apt install ./gtk-module/global-menu-gtk-module_0.1.0_amd64.deb
+sudo apt install ./gtk-module/unfold-global-menu-gtk-module_0.1.0_amd64.deb
 ```
 
 On other distributions, build the module and install it:
@@ -81,8 +83,8 @@ sudo make -C gtk-module install
 
 Both ways install two files:
 
-- `libglobal-menu-gtk-module.so` in GTK's modules folder, for example `/usr/lib/x86_64-linux-gnu/gtk-3.0/modules/`
-- `/usr/lib/systemd/user-environment-generators/80-global-menu-gtk-module`, which adds `global-menu-gtk-module` to `GTK_MODULES` for your session
+- `libunfold-global-menu-gtk-module.so` in GTK's modules folder, for example `/usr/lib/x86_64-linux-gnu/gtk-3.0/modules/`
+- `/usr/lib/systemd/user-environment-generators/80-unfold-global-menu-gtk-module`, which adds `unfold-global-menu-gtk-module` to `GTK_MODULES` for your session
 
 Log out and log in again. From then on, every GTK3 app that is not a snap loads the module. GTK2 apps and snaps skip the module and print a notice that they failed to load it.
 
@@ -95,7 +97,7 @@ A strictly confined snap can't load the module from the system folders, so it ne
 3. Click the app's name in the panel, then click **Show this app's menu in the top bar**.
 4. Quit the app, then start it again from the dock or the app grid.
 
-The extension copies the module to `~/snap/<snap>/common/global-menu/` and writes `.desktop` files to `~/.local/share/applications/`. These files replace the snap's own launchers, so an app started from the dock or the app grid loads the module through `GTK_MODULES`. When the GTK module package updates, the extension updates the copies the next time it starts.
+The extension copies the module to `~/snap/<snap>/common/unfold-global-menu/` and writes `.desktop` files to `~/.local/share/applications/`. These files replace the snap's own launchers, so an app started from the dock or the app grid loads the module through `GTK_MODULES`. When the GTK module package updates, the extension updates the copies the next time it starts.
 
 To undo this, click the app's name in the panel, click **Stop showing this app's menu here**, and restart the app.
 
@@ -104,7 +106,7 @@ To undo this, click the app's name in the panel, click **Stop showing this app's
 ### Uninstall the extension
 
 ```bash
-gnome-extensions uninstall global-menu@yud-bet
+gnome-extensions uninstall unfold-global-menu@yud-bet
 ```
 
 This command disables the extension and deletes its folder.
@@ -116,7 +118,7 @@ First, for each snap app that shows its menu through the module, click **Stop sh
 If you installed the `.deb` package:
 
 ```bash
-sudo apt remove global-menu-gtk-module
+sudo apt remove unfold-global-menu-gtk-module
 ```
 
 If you installed with `make`:
@@ -135,7 +137,7 @@ Run these commands in `extension/`.
 | --- | --- |
 | `npm run build` | Compiles the TypeScript in `src/` to `dist/`. |
 | `npm test` | Runs the unit tests in `test/`. |
-| `npm run pack` | Builds the extension and packs it into `build/global-menu@yud-bet.shell-extension.zip`, the file to upload to extensions.gnome.org. |
+| `npm run pack` | Builds the extension and packs it into `build/unfold-global-menu@yud-bet.shell-extension.zip`, the file to upload to extensions.gnome.org. |
 | `npm run install` | Packs the extension and installs the zip with `gnome-extensions install`. It does not enable the extension. |
 | `npm run nested` | Runs the extension in a nested GNOME Shell with its own session bus, dconf database, and extensions folder. |
 | `npm run verify` | Starts test apps in the nested shell, reads the panel menu, and saves screenshots. The checks are in `tools/verify.py`. |
@@ -147,10 +149,10 @@ Run these commands in `gtk-module/`.
 
 | Command | What it does |
 | --- | --- |
-| `make` | Builds `libglobal-menu-gtk-module.so`. |
+| `make` | Builds `libunfold-global-menu-gtk-module.so`. |
 | `make install` | Installs the module and the session environment generator. Set `DESTDIR` to install into a staging folder. |
 | `make uninstall` | Removes the two installed files. |
-| `make deb` | Builds `global-menu-gtk-module_<version>_<arch>.deb`. Set `VERSION` and `MAINTAINER` to override the defaults, which are `0.1.0` and your git user. |
+| `make deb` | Builds `unfold-global-menu-gtk-module_<version>_<arch>.deb`. Set `VERSION` and `MAINTAINER` to override the defaults, which are `0.1.0` and your git user. |
 
 ### Debugging
 

@@ -46,14 +46,14 @@ def wait_for(pred, timeout=30, step=0.25):
 
 
 BUTTONS_JS = r"""Object.entries(Main.panel.statusArea)
-    .filter(([role, b]) => role.startsWith('global-menu-') && b?.menu?.box && b.get_stage())
+    .filter(([role, b]) => role.startsWith('unfold-global-menu-') && b?.menu?.box && b.get_stage())
     .map(([, b]) => b.get_children().map(c => c.text).find(Boolean))"""
 
 CLICK_JS = r"""(async () => {
     const Clutter = (await import('gi://Clutter')).default;
     const GLib = (await import('gi://GLib')).default;
     const b = Object.entries(Main.panel.statusArea)
-        .filter(([role, b]) => role.startsWith('global-menu-') && b?.menu?.box && b.get_stage())
+        .filter(([role, b]) => role.startsWith('unfold-global-menu-') && b?.menu?.box && b.get_stage())
         .map(([, b]) => b).find(b => b.get_children().some(c => c.text === LABEL));
     if (!b) return 'no button';
     const [x, y] = b.get_transformed_position();
@@ -70,7 +70,7 @@ CLICK_JS = r"""(async () => {
 ROW_JS = r"""(() => {
     const text = a => a.text ?? a.get_children().map(text).find(Boolean);
     const ours = new Set(Object.entries(Main.panel.statusArea)
-        .filter(([role, b]) => role.startsWith('global-menu-') && b).map(([, b]) => b.container));
+        .filter(([role, b]) => role.startsWith('unfold-global-menu-') && b).map(([, b]) => b.container));
     return Main.panel._leftBox.get_children().filter(c => ours.has(c)).map(c => text(c) ?? null);
 })()"""
 
@@ -86,7 +86,7 @@ OPEN_JS = r"""(() => {
 def renders_since(offset):
     with open(LOG, errors="replace") as f:
         f.seek(offset)
-        return [line.split("render ", 1)[1].strip() for line in f if "global-menu: render" in line]
+        return [line.split("render ", 1)[1].strip() for line in f if "unfold-global-menu: render" in line]
 
 
 def click(label):

@@ -1,7 +1,7 @@
 // Snap facts the GTK module setup needs. Pure module.
 
 // The key our desktop entry overrides carry, naming the snap they launch.
-export const OVERRIDE_KEY = 'X-GlobalMenuModule';
+export const OVERRIDE_KEY = 'X-UnfoldGlobalMenuModule';
 
 // snapd runs each app in a "snap.<instance>.<app>-<uuid>.scope" cgroup.
 export function parseSnapName(cgroup: string): string | null {

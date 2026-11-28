@@ -50,7 +50,7 @@ DUMP_JS = r"""
     });
     const box = Main.panel._leftBox.get_children();
     return Object.entries(Main.panel.statusArea)
-        .filter(([role, b]) => role.startsWith('global-menu-') && b)
+        .filter(([role, b]) => role.startsWith('unfold-global-menu-') && b)
         .sort(([, a], [, b]) => box.indexOf(a.container) - box.indexOf(b.container))
         .map(([role, b]) => ({index: box.indexOf(b.container), label: text(b),
             items: b.menu._getMenuItems ? items(b.menu) : null}));
@@ -64,7 +64,7 @@ def dump():
 
 FIND_JS = r"""
 const findButton = label => Object.entries(Main.panel.statusArea)
-    .filter(([role, b]) => role.startsWith('global-menu-') && b)
+    .filter(([role, b]) => role.startsWith('unfold-global-menu-') && b)
     .map(([, b]) => b).find(b => b.accessible_name === label || b.get_children().some(c => c.text === label));
 const findItem = (menu, path) => {
     const [head, ...rest] = path;

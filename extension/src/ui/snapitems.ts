@@ -7,10 +7,10 @@ import type {LabelItems} from './menubar.ts';
 function run(change: () => void, done: string): void {
     try {
         change();
-        Main.notify('Global Menu', done);
+        Main.notify('Unfold Global Menu', done);
     } catch (e) {
-        console.error('global-menu: snap module setup failed', e);
-        Main.notify('Global Menu', `The change failed: ${e instanceof Error ? e.message : e}`);
+        console.error('unfold-global-menu: snap module setup failed', e);
+        Main.notify('Unfold Global Menu', `The change failed: ${e instanceof Error ? e.message : e}`);
     }
 }
 

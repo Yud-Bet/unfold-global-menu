@@ -1,4 +1,4 @@
-// Loading the GTK module (gtk-module/, from the global-menu-gtk-module package) into a
+// Loading the GTK module (gtk-module/, from the unfold-global-menu-gtk-module package) into a
 // strictly confined snap. The session's GTK_MODULES cannot reach it: a strict snap may map
 // code only from ~/snap/<name>/, so each snap gets its own copy of the module and a
 // desktop entry override whose launcher adds that copy to GTK_MODULES.
@@ -7,7 +7,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {OVERRIDE_KEY, rewriteDesktopEntry} from './snap.ts';
 
-const MODULE = 'libglobal-menu-gtk-module.so';
+const MODULE = 'libunfold-global-menu-gtk-module.so';
 const SYSTEM_MODULE_DIRS = ['/usr/lib/x86_64-linux-gnu', '/usr/lib/aarch64-linux-gnu', '/usr/lib64', '/usr/lib']
     .map(dir => `${dir}/gtk-3.0/modules`);
 const SNAPD_ENTRIES = '/var/lib/snapd/desktop/applications';
@@ -20,7 +20,7 @@ function exists(path: string): boolean {
 }
 
 function snapDir(snap: string): string {
-    return `${GLib.get_home_dir()}/snap/${snap}/common/global-menu`;
+    return `${GLib.get_home_dir()}/snap/${snap}/common/unfold-global-menu`;
 }
 
 function overridesDir(): string {
@@ -70,7 +70,7 @@ export function snapModuleState(snap: string): SnapModuleState {
 export function enableSnapModule(snap: string): void {
     const module = systemModule();
     if (!module)
-        throw new Error('the global-menu-gtk-module package is not installed');
+        throw new Error('the unfold-global-menu-gtk-module package is not installed');
     const dir = snapDir(snap);
     GLib.mkdir_with_parents(dir, 0o755);
     copyByRename(module, `${dir}/${MODULE}`);
@@ -106,7 +106,7 @@ export function refreshSnapModules(): void {
             if (exists(copy) && !sameFile(module, copy))
                 copyByRename(module, copy);
         } catch (e) {
-            console.error(`global-menu: cannot refresh the menu module of ${snap}`, e);
+            console.error(`unfold-global-menu: cannot refresh the menu module of ${snap}`, e);
         }
     }
 }

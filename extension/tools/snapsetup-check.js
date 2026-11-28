@@ -1,6 +1,6 @@
 // Exercise the snap module setup against a throwaway HOME and XDG_DATA_HOME.
 // Run: HOME=$(mktemp -d) XDG_DATA_HOME=$HOME/data gjs -m tools/snapsetup-check.js <snap>
-// Needs the global-menu-gtk-module package installed and a snap with desktop entries.
+// Needs the unfold-global-menu-gtk-module package installed and a snap with desktop entries.
 import GLib from 'gi://GLib';
 import {disableSnapModule, enableSnapModule, refreshSnapModules, snapModuleState} from '../dist/snapsetup.js';
 
