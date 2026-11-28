@@ -3,3 +3,5 @@ extension/dist/
 __pycache__/
 gtk-module/*.so
 extension/build/
+gtk-module/build/
+gtk-module/*.deb
