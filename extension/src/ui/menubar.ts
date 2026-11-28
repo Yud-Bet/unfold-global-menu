@@ -271,7 +271,7 @@ class Cascade {
                     entry.setOrnament(ORNAMENTS[item.toggle.type][Number(item.toggle.on)]);
                 if (item.accel) {
                     entry.add_child(new St.Label({
-                        text: item.accel, style_class: 'global-menu-accel', x_expand: true, x_align: Clutter.ActorAlign.END,
+                        text: item.accel, style_class: 'global-menu-accel', opacity: 140, x_expand: true, x_align: Clutter.ActorAlign.END,
                     }));
                 }
                 entry.setSensitive(item.enabled);
