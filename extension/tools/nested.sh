@@ -8,6 +8,9 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 base=${GM_NESTED_DIR:-${TMPDIR:-/tmp}/unfold-global-menu-nested}
+# Start with an empty cache: a run killed mid-index leaves a Tracker database that hangs
+# Nautilus at startup ("Failed to register: Timeout was reached").
+rm -rf "$base/cache"
 mkdir -p "$base/config" "$base/data" "$base/cache"
 # Set before dbus-run-session so the private bus and the dconf service it activates inherit them.
 export XDG_CONFIG_HOME="$base/config" XDG_DATA_HOME="$base/data" XDG_CACHE_HOME="$base/cache" GM_NESTED_DIR="$base"
