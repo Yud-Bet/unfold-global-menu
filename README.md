@@ -35,7 +35,6 @@ All three cover GNOME 48 to 51. Pick this extension on GNOME 46, or if you want 
 ## Requirements
 
 - GNOME Shell 46 to 51
-- For the menus of GTK4 and libadwaita apps: the `gresource` command. Ubuntu ships it in `libglib2.0-bin`. Fedora ships it only in `glib2-devel`, so install that package there.
 - To build the extension: Node.js and npm
 - To build the GTK module: a C compiler, `make`, `pkg-config`, and `libgtk-3-dev`. To build the `.deb` package, also `dpkg-deb`.
 - For `probe/menu_probe.py`: Python 3 with PyGObject and AT-SPI
@@ -158,6 +157,7 @@ Run these commands in `extension/`.
 | `npm run verify` | Starts test apps in the nested shell, reads the panel menu, and saves screenshots. The checks are in `tools/verify.py`. |
 | `sh tools/containers/verify.sh 25.10` | Runs the same checks headless in a Docker container with another Ubuntu release's GNOME Shell. The tag picks the release, from `24.10` (GNOME 47) to `26.10` (GNOME 51). Output goes to `verify-out/<tag>/`. |
 | `npm run check:dbusmenu` | Starts a fake dbusmenu app on a private bus and checks that the registrar and the dbusmenu source can read and click its menu. |
+| `npm run check:gresource` | Checks that the menus the extension reads from app binaries match what the `gresource` command reads, for every program in `/usr/bin` and `/usr/libexec`. Needs the `gresource` command. |
 
 npm runs the `install` script on every `npm install` and `npm ci` in `extension/`. Adding a dependency therefore also builds the extension and installs it to your real extensions folder.
 

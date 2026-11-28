@@ -9,6 +9,7 @@
     "install": "npm run pack && gnome-extensions install --force build/*.shell-extension.zip",
     "nested": "npm run build && sh tools/nested.sh",
     "check:dbusmenu": "npm run build && dbus-run-session -- gjs -m tools/dbusmenu-check.js",
+    "check:gresource": "npm run build && find /usr/bin /usr/libexec -type f -size +10k -print0 | xargs -0 -n 400 gjs -m tools/gresource-check.js",
     "verify": "npm run build && GM_NESTED_DIR=${GM_NESTED_DIR:-/tmp/unfold-global-menu-nested} sh tools/nested.sh /usr/bin/python3 tools/verify.py ${GM_NESTED_DIR:-/tmp/unfold-global-menu-nested}/out",
     "pack": "npm run build && sh tools/pack.sh"
   },

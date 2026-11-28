@@ -6,59 +6,94 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import type {MenuSource, WindowInfo} from '../model.ts';
 import {parseMenus, type UiItem, type UiMenu} from '../menuxml.ts';
+import {gresourceSections, type ReadAt} from '../elf.ts';
 import {pickMenu} from '../pick.ts';
 import {dbusCall} from './dbus.ts';
 import {actionGroups, liveMenu} from './gmenu.ts';
 
 const SYSTEM_LIB_DIRS = new Set(['/usr/lib/x86_64-linux-gnu', '/lib/x86_64-linux-gnu', '/usr/lib64', '/lib64', '/usr/lib', '/lib']);
-const MAX_SUBPROCESSES = 8;
 
-function run(argv: string[]): Promise<string> {
-    return new Promise(resolve => {
+// Gio's async callbacks as a promise.
+function promised<T>(start: (done: (source: unknown, res: Gio.AsyncResult) => void) => void, finish: (res: Gio.AsyncResult) => T): Promise<T> {
+    return new Promise((resolve, reject) => start((_source, res) => {
         try {
-            const proc = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
-            proc.communicate_utf8_async(null, null, (_p, res) => {
-                try {
-                    const [, stdout] = proc.communicate_utf8_finish(res);
-                    resolve(proc.get_successful() ? stdout ?? '' : '');
-                } catch {
-                    resolve('');
-                }
-            });
-        } catch {
-            resolve('');
+            resolve(finish(res));
+        } catch (e) {
+            reject(e);
         }
-    });
-}
-
-async function mapLimited<T, R>(inputs: readonly T[], limit: number, fn: (input: T) => Promise<R>): Promise<R[]> {
-    const results: R[] = new Array(inputs.length);
-    let next = 0;
-    const worker = async () => {
-        while (next < inputs.length) {
-            const i = next++;
-            results[i] = await fn(inputs[i]);
-        }
-    };
-    await Promise.all(Array.from({length: Math.min(limit, inputs.length)}, worker));
-    return results;
+    }));
 }
 
 async function readText(path: string): Promise<string> {
     try {
-        const [bytes] = await new Promise<[Uint8Array]>((resolve, reject) =>
-            Gio.File.new_for_path(path).load_contents_async(null, (file, res) => {
-                try {
-                    const [, contents] = file!.load_contents_finish(res);
-                    resolve([contents]);
-                } catch (e) {
-                    reject(e);
-                }
-            }));
-        return new TextDecoder().decode(bytes);
+        const file = Gio.File.new_for_path(path);
+        const [, contents] = await promised(done => file.load_contents_async(null, done), res => file.load_contents_finish(res));
+        return new TextDecoder().decode(contents);
     } catch {
         return '';
     }
+}
+
+// The GResource bundles in a file, found the way `gresource` finds them (see ../elf.ts):
+// an ELF's .gresource.* sections, or else the whole file as a standalone bundle.
+async function resourcesIn(path: string): Promise<Gio.Resource[]> {
+    let stream: Gio.FileInputStream;
+    try {
+        const file = Gio.File.new_for_path(path);
+        stream = await promised(done => file.read_async(GLib.PRIORITY_DEFAULT, null, done), res => file.read_finish(res));
+    } catch {
+        return [];
+    }
+    try {
+        const size = stream.query_info('standard::size', null).get_size();
+        const readAt: ReadAt = async (offset, length) => {
+            if (offset < 0 || length < 0 || offset + length > size)
+                throw new Error('past end of file');
+            stream.seek(offset, GLib.SeekType.SET, null);
+            const out = new Uint8Array(length);
+            for (let got = 0; got < length;) {
+                const chunk = (await promised(done => stream.read_bytes_async(length - got, GLib.PRIORITY_DEFAULT, null, done),
+                    res => stream.read_bytes_finish(res))).toArray();
+                if (chunk.length === 0)
+                    throw new Error('file shrank while reading');
+                out.set(chunk, got);
+                got += chunk.length;
+            }
+            return out;
+        };
+        const blobs = (await gresourceSections(readAt)) ?? [await readAt(0, size)];
+        return blobs.flatMap(blob => {
+            try {
+                return [Gio.Resource.new_from_data(new GLib.Bytes(blob))];
+            } catch {
+                return []; // Not a GResource after all, as gresource would report and skip.
+            }
+        });
+    } catch {
+        return [];
+    } finally {
+        stream.close(null);
+    }
+}
+
+// Every file path in a bundle, walked like `gresource list`: an entry with info is a file,
+// any other is a directory; a directory that will not enumerate is skipped.
+function resourcePaths(resource: Gio.Resource, dir = '/'): string[] {
+    let children: string[];
+    try {
+        children = resource.enumerate_children(dir, Gio.ResourceLookupFlags.NONE);
+    } catch {
+        return [];
+    }
+    return children.flatMap(child => {
+        const path = dir + child;
+        try {
+            resource.get_info(path, Gio.ResourceLookupFlags.NONE);
+            return [path];
+        } catch {
+            return resourcePaths(resource, path);
+        }
+    });
 }
 
 // A file to scan: `read` is where to open it, `key` is what to cache it under.
@@ -85,10 +120,20 @@ async function resourceFiles(pid: number): Promise<ResourceFile[]> {
     return [{read: exe, key: exeTarget}, ...[...libs].sort().map(lib => ({read: `/proc/${pid}/root${lib}`, key: lib}))];
 }
 
-async function compiledMenus(path: string): Promise<UiMenu[]> {
-    const resources = (await run(['gresource', 'list', path])).split('\n').filter(r => r.endsWith('.ui'));
-    const docs = await mapLimited(resources, MAX_SUBPROCESSES, r => run(['gresource', 'extract', path, r]));
-    return docs.flatMap(xml => (xml.includes('<menu') ? parseMenus(xml) : []));
+export async function compiledMenus(path: string): Promise<UiMenu[]> {
+    const decoder = new TextDecoder();
+    return (await resourcesIn(path)).flatMap(resource => resourcePaths(resource)
+        .filter(p => p.endsWith('.ui'))
+        .flatMap(p => {
+            // Read from the bundle that listed it: `gresource extract` would join every section's copy.
+            let xml: string;
+            try {
+                xml = decoder.decode(resource.lookup_data(p, Gio.ResourceLookupFlags.NONE).toArray());
+            } catch {
+                return []; // A corrupt compressed entry; gresource prints nothing for it either.
+            }
+            return xml.includes('<menu') ? parseMenus(xml) : [];
+        }));
 }
 
 function attrValue(attr: {type: string | null; value: string}): GLib.Variant {
