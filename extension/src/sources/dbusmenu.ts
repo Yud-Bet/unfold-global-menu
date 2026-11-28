@@ -48,6 +48,11 @@ class DbusMenu implements MenuHandle {
             .catch(() => {}); // AboutToShow is optional in the protocol
     };
 
+    readonly closed = (id: MenuItemId) => {
+        this.#call('Event', new GLib.Variant('(isvu)', [Number(id), 'closed', new GLib.Variant('i', 0), 0]), '()')
+            .catch(() => {});
+    };
+
     readonly onChanged = (listener: () => void) => {
         this.#listeners.push(listener);
     };

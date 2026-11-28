@@ -119,10 +119,7 @@ export class MenuBar {
         const menu = button.menu as PopupMenu.PopupMenu;
         // Hang the menu from the button's left edge, like a menu bar, instead of centering it.
         menu.setSourceAlignment(0);
-        onOpenChanged(menu, open => {
-            if (open)
-                handle.aboutToShow(top.id);
-        });
+        onOpenChanged(menu, open => (open ? handle.aboutToShow(top.id) : handle.closed(top.id)));
         const openSubmenus = new Set<string>();
         fill(menu, top.children, handle, openSubmenus);
         this.#shown.set(entry.key, {button, openSubmenus, signature});

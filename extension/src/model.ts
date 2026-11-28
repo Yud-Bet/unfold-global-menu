@@ -33,6 +33,8 @@ export interface MenuHandle {
     readonly activate: (id: MenuItemId) => void;
     // Called right before a submenu opens; dbusmenu apps fill menus lazily.
     readonly aboutToShow: (id: MenuItemId) => void;
+    // Called when a top-level menu closes; apps that update menus as they show them hide them here.
+    readonly closed: (id: MenuItemId) => void;
     readonly onChanged: (listener: () => void) => void;
     readonly destroy: () => void;
 }

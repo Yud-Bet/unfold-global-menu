@@ -32,7 +32,7 @@ function fakeFocus(initial: Focus) {
 function fakeHandle(source: SourceName, log: string[], name: string = source): MenuHandle & {change: () => void} {
     const listeners: Array<() => void> = [];
     return {
-        source, items: () => [], activate: () => {}, aboutToShow: () => {}, onChanged: l => listeners.push(l),
+        source, items: () => [], activate: () => {}, aboutToShow: () => {}, closed: () => {}, onChanged: l => listeners.push(l),
         destroy: () => log.push(`destroy ${name}`),
         change: () => listeners.forEach(l => l()),
     };

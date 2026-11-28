@@ -148,6 +148,7 @@ export function liveMenu(source: SourceName, roots: readonly Root[], groups: Act
             found?.[0].activate_action(found[1], binding!.target);
         },
         aboutToShow: () => {},
+        closed: () => {},
         onChanged: listener => {
             listeners.push(listener);
         },
