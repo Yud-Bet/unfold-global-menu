@@ -15,9 +15,17 @@ interface PanelBoxes {
     statusArea: Record<string, PanelMenu.Button | undefined>;
 }
 
+// An action under the app's name in the panel, such as setting up a snap's menu.
+export interface LabelItem {
+    readonly label: string;
+    readonly run: (() => void) | null; // null: shown as information
+}
+
+export type LabelItems = (state: Exclude<BarState, {kind: 'empty'}>) => readonly LabelItem[];
+
 // What one panel button shows. `key` decides whether an existing button is reused.
 type Entry =
-    | {readonly kind: 'label'; readonly key: string; readonly appName: string}
+    | {readonly kind: 'label'; readonly key: string; readonly appName: string; readonly items: readonly LabelItem[]}
     | {readonly kind: 'menu'; readonly key: string; readonly top: TopLevel; readonly handle: MenuHandle};
 
 interface Shown {
@@ -26,13 +34,14 @@ interface Shown {
     signature: string;
 }
 
-function entriesFor(state: BarState, handleSerial: (h: MenuHandle) => number): Entry[] {
-    switch (state.kind) {
-    case 'empty':
+function entriesFor(state: BarState, handleSerial: (h: MenuHandle) => number, labelItems: LabelItems): Entry[] {
+    if (state.kind === 'empty')
         return [];
+    const label: Entry = {kind: 'label', key: 'label', appName: state.win.appName, items: labelItems(state)};
+    switch (state.kind) {
     case 'loading':
     case 'none':
-        return [{kind: 'label', key: 'label', appName: state.win.appName}];
+        return [label];
     case 'menu': {
         const serial = handleSerial(state.handle);
         const tops = topLevels(state.handle.items(), state.win.appName);
@@ -40,13 +49,13 @@ function entriesFor(state: BarState, handleSerial: (h: MenuHandle) => number): E
         // A flat menu is already shown under the app's name.
         if (tops.some(top => top.id === APP_ROOT))
             return menus;
-        return [{kind: 'label', key: 'label', appName: state.win.appName}, ...menus];
+        return [label, ...menus];
     }
     }
 }
 
 function signatureOf(entry: Entry): string {
-    return entry.kind === 'label' ? entry.appName : JSON.stringify(entry.top);
+    return entry.kind === 'label' ? JSON.stringify([entry.appName, entry.items.map(i => i.label)]) : JSON.stringify(entry.top);
 }
 
 export class MenuBar {
@@ -55,9 +64,16 @@ export class MenuBar {
     #nextSerial = 0;
     #nextRole = 0;
     #logged = '';
+    #state: BarState = {kind: 'empty'};
+    readonly #labelItems: LabelItems;
+
+    constructor(labelItems: LabelItems) {
+        this.#labelItems = labelItems;
+    }
 
     render(state: BarState): void {
-        const entries = entriesFor(state, h => this.#serialOf(h));
+        this.#state = state;
+        const entries = entriesFor(state, h => this.#serialOf(h), this.#labelItems);
         this.#log(state, entries);
         const keys = new Set(entries.map(e => e.key));
         const labelEntry = entries.find(e => e.kind === 'label');
@@ -107,8 +123,18 @@ export class MenuBar {
 
     #create(entry: Entry, signature: string): PanelMenu.Button {
         if (entry.kind === 'label') {
-            const button = new PanelMenu.Button(0.0, 'global-menu', true);
+            const button = new PanelMenu.Button(0.0, 'global-menu', entry.items.length === 0);
             button.add_child(new St.Label({text: entry.appName, style_class: 'global-menu-app', y_align: Clutter.ActorAlign.CENTER}));
+            for (const item of entry.items) {
+                const menuItem = new PopupMenu.PopupMenuItem(item.label);
+                menuItem.setSensitive(item.run !== null);
+                // The run changes what the items say, so render them again.
+                menuItem.connect('activate', () => {
+                    item.run?.();
+                    this.render(this.#state);
+                });
+                (button.menu as PopupMenu.PopupMenu).addMenuItem(menuItem);
+            }
             this.#shown.set(entry.key, {button, openSubmenus: new Set(), signature});
             return button;
         }

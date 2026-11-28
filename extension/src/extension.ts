@@ -7,6 +7,8 @@ import {dbusmenuSource} from './sources/dbusmenu.ts';
 import {gmenuSource} from './sources/gmenu.ts';
 import {Registrar} from './sources/registrar.ts';
 import {MenuBar} from './ui/menubar.ts';
+import {snapLabelItems} from './ui/snapitems.ts';
+import {refreshSnapModules} from './snapsetup.ts';
 import {appWindow, readWindow} from './window.ts';
 
 export default class GlobalMenuExtension extends Extension {
@@ -19,7 +21,8 @@ export default class GlobalMenuExtension extends Extension {
         registrar.start();
         // Tried in order; the first source with a menu for the window wins.
         const sources: MenuSource[] = [dbusmenuSource(registrar), gmenuSource, actionsSource()];
-        const bar = new MenuBar();
+        refreshSnapModules();
+        const bar = new MenuBar(snapLabelItems);
         const controller = new Controller(sources, focusTracker(), state => bar.render(state));
         registrar.onChanged(xid => controller.invalidate(win => win.xid === xid));
         controller.start();

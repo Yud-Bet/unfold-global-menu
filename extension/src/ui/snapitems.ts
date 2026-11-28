@@ -1,0 +1,38 @@
+// Items under a snap app's name in the panel that load the GTK module into it or stop that.
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {disableSnapModule, enableSnapModule, snapModuleState} from '../snapsetup.ts';
+import type {LabelItems} from './menubar.ts';
+
+function run(change: () => void, done: string): void {
+    try {
+        change();
+        Main.notify('Global Menu', done);
+    } catch (e) {
+        console.error('global-menu: snap module setup failed', e);
+        Main.notify('Global Menu', `The change failed: ${e instanceof Error ? e.message : e}`);
+    }
+}
+
+// Offered only while the app shows no menu: the user knows whether it has a menu bar, we do not.
+export const snapLabelItems: LabelItems = state => {
+    const {win} = state;
+    const snap = win.snap;
+    if (!snap || win.xid === null || state.kind === 'loading')
+        return [];
+    switch (snapModuleState(snap)) {
+    case 'missing':
+        return [];
+    case 'off':
+        return state.kind === 'none'
+            ? [{label: "Show this app's menu in the top bar",
+                run: () => run(() => enableSnapModule(snap), `Restart ${win.appName} to show its menu in the top bar.`)}]
+            : [];
+    case 'on':
+        return [
+            ...(state.kind === 'none' ? [{label: `Restart ${win.appName} to show its menu`, run: null}] : []),
+            {label: "Stop showing this app's menu here",
+                run: () => run(() => disableSnapModule(snap), `Restart ${win.appName} to get its own menu bar back.`)},
+        ];
+    }
+};

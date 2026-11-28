@@ -10,7 +10,7 @@ const dump = (items, depth = 0) => items.forEach(item => {
     if (item.kind === 'submenu' && depth < 1)
         dump(item.children, depth + 1);
 });
-gmenuSource.resolve({id: 0, pid: 0, xid: null, wmClass: null, appName: 'probe',
+gmenuSource.resolve({id: 0, pid: 0, xid: null, wmClass: null, snap: null, appName: 'probe',
     gtk: {busName, menubarPath, appMenuPath: null, applicationPath: null, windowPath: null}})
     .then(handle => {
         print(handle ? `resolved ${handle.items().length} top-level items` : 'resolved null');

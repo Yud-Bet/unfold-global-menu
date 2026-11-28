@@ -5,7 +5,7 @@ import {Controller, type Focus, type FocusTracker, resolveFirst} from '../src/co
 
 const idOf = (appName: string) => [...appName].reduce((n, c) => n * 31 + c.charCodeAt(0), 0) as WindowId;
 const win = (appName: string, xid: number | null = null): WindowInfo =>
-    ({id: idOf(appName), pid: 1, xid, wmClass: null, appName, gtk: null});
+    ({id: idOf(appName), pid: 1, xid, wmClass: null, snap: null, appName, gtk: null});
 const app = (appName: string, xid: number | null = null): Focus => ({kind: 'app', win: win(appName, xid)});
 const describe = (s: BarState) => s.kind === 'empty' ? 'empty' : `${s.kind} ${s.win.appName}`;
 const settle = () => new Promise(r => setTimeout(r, 0));

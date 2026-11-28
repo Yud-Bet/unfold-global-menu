@@ -47,6 +47,7 @@ export interface WindowInfo {
     readonly pid: number;
     readonly xid: number | null; // null for native Wayland windows
     readonly wmClass: string | null;
+    readonly snap: string | null; // snap instance name when the app runs as a snap
     readonly appName: string;
     readonly gtk: {
         readonly busName: string;

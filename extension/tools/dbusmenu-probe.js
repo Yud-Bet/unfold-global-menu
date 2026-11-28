@@ -27,7 +27,7 @@ const find = (items, path) => path.split('/').reduce((list, label) => {
 }, items);
 
 const registrar = {lookup: async () => null};
-dbusmenuSource(registrar).resolve({id: 0, pid: 0, xid, wmClass: null, appName: 'probe',
+dbusmenuSource(registrar).resolve({id: 0, pid: 0, xid, wmClass: null, snap: null, appName: 'probe',
     gtk: {busName, menubarPath: null, appMenuPath: null, applicationPath: null, windowPath: null}})
     .then(handle => {
         print(handle ? `resolved ${handle.items().length} top-level items` : 'resolved null');

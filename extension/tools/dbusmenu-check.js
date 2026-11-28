@@ -50,7 +50,7 @@ let handle = null;
 
 async function onRegistered(xid) {
     handle = {destroy() {}}; // claim the slot so a second registration doesn't race
-    handle = await source.resolve({id: 0, pid: 0, xid, wmClass: null, appName: 'fake', gtk: null});
+    handle = await source.resolve({id: 0, pid: 0, xid, wmClass: null, snap: null, appName: 'fake', gtk: null});
     if (!handle)
         return finish(1, `no menu resolved for xid ${xid}`);
     dump(handle.items());
