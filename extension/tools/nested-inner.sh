@@ -2,7 +2,7 @@
 # Inside the private bus. See nested.sh.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-sh "$here/install.sh"
+sh "$here/pack.sh" >/dev/null && gnome-extensions install --force "$here"/../build/*.shell-extension.zip
 kit="$XDG_DATA_HOME/gnome-shell/extensions/global-menu-testkit@local"
 mkdir -p "$kit" && cp "$here/testkit/metadata.json" "$here/testkit/extension.js" "$kit/"
 gsettings set org.gnome.shell disable-user-extensions false

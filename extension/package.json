@@ -6,10 +6,11 @@
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json",
     "test": "node --test 'test/*.test.ts'",
-    "install": "npm run build && sh tools/install.sh",
+    "install": "npm run pack && gnome-extensions install --force build/*.shell-extension.zip",
     "nested": "npm run build && sh tools/nested.sh",
     "check:dbusmenu": "npm run build && dbus-run-session -- gjs -m tools/dbusmenu-check.js",
-    "verify": "npm run build && GM_NESTED_DIR=${GM_NESTED_DIR:-/tmp/global-menu-nested} sh tools/nested.sh /usr/bin/python3 tools/verify.py ${GM_NESTED_DIR:-/tmp/global-menu-nested}/out"
+    "verify": "npm run build && GM_NESTED_DIR=${GM_NESTED_DIR:-/tmp/global-menu-nested} sh tools/nested.sh /usr/bin/python3 tools/verify.py ${GM_NESTED_DIR:-/tmp/global-menu-nested}/out",
+    "pack": "npm run build && sh tools/pack.sh"
   },
   "devDependencies": {
     "@girs/gjs": "4.0.0-beta.12",
