@@ -1,7 +1,7 @@
 # Needs libgtk-3-dev. Links only libraries every GTK3 runtime ships, so the module
 # also loads inside snaps and flatpaks whose runtime differs from the build host.
 CFLAGS ?= -O2 -g -Wall -Wextra -Wno-unused-parameter
-PKGS = gtk+-3.0 gdk-x11-3.0
+PKGS = gtk+-3.0 gdk-x11-3.0 gdk-wayland-3.0
 LIB = libunfold-global-menu-gtk-module.so
 
 prefix ?= /usr

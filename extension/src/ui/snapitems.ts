@@ -18,7 +18,7 @@ function run(change: () => void, done: string): void {
 export const snapLabelItems: LabelItems = state => {
     const {win} = state;
     const snap = win.snap;
-    if (!snap || win.xid === null || state.kind === 'loading')
+    if (!snap || state.kind === 'loading')
         return [];
     switch (snapModuleState(snap)) {
     case 'missing':

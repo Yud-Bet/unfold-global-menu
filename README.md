@@ -16,7 +16,7 @@ The extension owns `com.canonical.AppMenu.Registrar`, so you don't need a separa
 
 Some GTK3 apps build a plain `GtkMenuBar` and export nothing, for example SWT apps such as DBeaver and Eclipse. For these apps, install the optional GTK module in [gtk-module/](gtk-module/). The module exports the menu bar as dbusmenu. While the panel shows the app's menu, the module hides the menu bar inside the app window.
 
-The extension supports GNOME Shell 46 to 51. Menus work best for X11 and Xwayland windows. Native Wayland windows get a menu only from the two GTK sources.
+The extension supports GNOME Shell 46 to 51. Menus work best for X11 and Xwayland windows. Native Wayland windows get a menu from the two GTK sources and from the GTK module; apps that export dbusmenu themselves (Chrome, Electron, Qt) need to run under Xwayland.
 
 ## How it compares
 

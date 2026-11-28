@@ -6,7 +6,7 @@ import type {MenuHandle, MenuItem, MenuItemId, MenuSource, WindowInfo} from '../
 import {convertLayout, emptySubmenus, type DbusLayout} from '../dbusmenuconvert.ts';
 import {dbusCall} from './dbus.ts';
 import type {Registrar} from './registrar.ts';
-import {windowMenuPath} from '../xid.ts';
+import {MODULE_MENU_PREFIX, windowMenuPath} from '../xid.ts';
 
 const IFACE = 'com.canonical.dbusmenu';
 const PREFETCH_DEPTH = 3; // menu bar > submenu > nested submenu
@@ -118,19 +118,34 @@ class DbusMenu implements MenuHandle {
     }
 }
 
+interface FoundMenu {
+    readonly sender: string;
+    readonly path: string;
+    readonly guess: boolean; // not announced by the app, so failing is expected
+}
+
+// Registered with the AppMenu registrar, or else, for a window that names its bus but exports
+// no GMenu, our GTK module's export at the XID path (apps that cannot register: strict snaps).
+async function x11Menu(registrar: Registrar, win: WindowInfo, xid: number): Promise<FoundMenu | null> {
+    const registered = await registrar.lookup(xid);
+    if (registered)
+        return {...registered, guess: false};
+    const gtk = win.gtk;
+    return gtk && !gtk.menubarPath && !gtk.appMenuPath ? {sender: gtk.busName, path: windowMenuPath(xid), guess: true} : null;
+}
+
+// On Wayland our GTK module announces its export as the window's menu bar path, under the
+// dbusmenu prefix (a GMenu menu bar never lives there).
+function waylandModuleMenu(win: WindowInfo): FoundMenu | null {
+    const path = win.gtk?.menubarPath;
+    return win.gtk && path?.startsWith(`${MODULE_MENU_PREFIX}/`) ? {sender: win.gtk.busName, path, guess: false} : null;
+}
+
 export function dbusmenuSource(registrar: Registrar): MenuSource {
     return {
         name: 'dbusmenu',
         async resolve(win: WindowInfo) {
-            if (win.xid === null)
-                return null;
-            const registered = await registrar.lookup(win.xid);
-            // Without a registration, a window that names its bus but exports no GMenu may
-            // serve dbusmenu at its own path (our GTK module, in apps that cannot register).
-            const gtk = win.gtk;
-            const loc = registered ?? (gtk && !gtk.menubarPath && !gtk.appMenuPath
-                ? {sender: gtk.busName, path: windowMenuPath(win.xid)}
-                : null);
+            const loc = win.xid === null ? waylandModuleMenu(win) : await x11Menu(registrar, win, win.xid);
             if (!loc)
                 return null;
             const menu = new DbusMenu(loc.sender, loc.path);
@@ -138,7 +153,7 @@ export function dbusmenuSource(registrar: Registrar): MenuSource {
                 await menu.fetch();
                 await menu.prefetch();
             } catch (e) {
-                if (registered) // an unregistered guess failing is the common case
+                if (!loc.guess) // an unregistered guess failing is the common case
                     console.error(`unfold-global-menu: dbusmenu GetLayout failed for ${win.appName}`, e);
             }
             if (menu.items().length === 0) {
