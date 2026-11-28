@@ -102,7 +102,8 @@ interface ResourceFile {
     readonly key: string;
 }
 
-// The executable plus the app's own shared objects; system libraries are skipped.
+// The executable, the app's own shared objects, and any standalone .gresource bundle it
+// loaded (GLib maps those, as GJS, Rust and some C++ apps use); system libraries are skipped.
 async function resourceFiles(pid: number): Promise<ResourceFile[]> {
     const exe = `/proc/${pid}/exe`;
     let exeTarget: string;
@@ -111,13 +112,13 @@ async function resourceFiles(pid: number): Promise<ResourceFile[]> {
     } catch {
         return [];
     }
-    const libs = new Set<string>();
+    const files = new Set<string>();
     for (const line of (await readText(`/proc/${pid}/maps`)).split('\n')) {
         const path = line.split(/\s+/)[5];
-        if (path?.startsWith('/') && path.includes('.so') && !SYSTEM_LIB_DIRS.has(GLib.path_get_dirname(path)))
-            libs.add(path);
+        if (path?.startsWith('/') && (path.includes('.so') || path.endsWith('.gresource')) && !SYSTEM_LIB_DIRS.has(GLib.path_get_dirname(path)))
+            files.add(path);
     }
-    return [{read: exe, key: exeTarget}, ...[...libs].sort().map(lib => ({read: `/proc/${pid}/root${lib}`, key: lib}))];
+    return [{read: exe, key: exeTarget}, ...[...files].sort().map(file => ({read: `/proc/${pid}/root${file}`, key: file}))];
 }
 
 export async function compiledMenus(path: string): Promise<UiMenu[]> {

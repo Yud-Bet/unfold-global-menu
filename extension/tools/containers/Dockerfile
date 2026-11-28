@@ -9,7 +9,7 @@ RUN apt-get update || { sed -i 's#http://\(archive\|security\).ubuntu.com#http:/
 RUN apt-get install -y --no-install-recommends \
         gnome-shell gnome-shell-extension-prefs gnome-settings-daemon xwayland dbus dbus-x11 \
         dconf-cli dconf-service gsettings-desktop-schemas python3 python3-gi gir1.2-gtk-3.0 \
-        gjs zip unzip nautilus gnome-calculator transmission-gtk \
+        gjs zip unzip nautilus gnome-calculator gnome-system-monitor transmission-gtk \
         libreoffice-writer libreoffice-gtk3 fonts-dejavu-core adwaita-icon-theme \
     && rm -rf /var/lib/apt/lists/*
 # Xwayland aborts the shell unless it can create its socket here (24.10's image lacks it).

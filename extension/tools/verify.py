@@ -68,7 +68,7 @@ const findButton = label => Object.entries(Main.panel.statusArea)
     .map(([, b]) => b).find(b => b.accessible_name === label || b.get_children().some(c => c.text === label));
 const findItem = (menu, path) => {
     const [head, ...rest] = path;
-    const item = menu._getMenuItems().find(i => i.label?.text === head);
+    const item = menu._getMenuItems().find(i => i.label?.text.replace(/(…|[.]{3})$/, '') === head);
     if (!item || rest.length === 0) return item;
     item.activate(null); // a submenu item opens its submenu beside it
     const sub = Main.uiGroup.get_children().map(a => a._delegate).find(m => m?.sourceActor === item && m.isOpen);
@@ -272,6 +272,13 @@ def explore():
             return False
         results["actions/Calculator"] = check("actions/Calculator", ["Calculator", "Fixed"], advanced_on)
         show_panel("Calculator after Fixed")
+
+    # actions route, menus in a standalone .gresource file the app loads at runtime, not in its binary
+    launch(["gnome-system-monitor"])
+    if menu_for("org.gnome.SystemMonitor", "System Monitor"):
+        before = window_count()
+        results["actions/SystemMonitor"] = check("actions/SystemMonitor", ["System Monitor", "Search for Open Files"],
+                                                 lambda: window_count() > before)
 
     # gmenu route, render only: Transmission's menubar names win.* actions its window never
     # exports (org.gtk.Actions.List is empty), so every item must render insensitive.
