@@ -1,0 +1,442 @@
+// GTK3 module: export every window's GtkMenuBar as com.canonical.dbusmenu.
+//
+// For GTK apps that build a plain GtkMenuBar (SWT apps such as DBeaver and Eclipse),
+// including strictly confined snaps. A strict snap's AppArmor profile lets an
+// unconfined peer call com.canonical.dbusmenu only at /MenuBar or
+// /com/canonical/menu/<HEX>, and lets the app call neither org.gtk.Menus nor the
+// AppMenu registrar. So the menu goes at /com/canonical/menu/<XID in uppercase hex>
+// and the window advertises its unique bus name in _GTK_UNIQUE_BUS_NAME, which
+// Mutter reads; the shell finds the menu from the window alone.
+//
+// Load with GTK_MODULES=/abs/path/libglobal-menu-gtk-module.so (an absolute path
+// works inside a snap; put the file under ~/snap/<name>/ where the snap may map it).
+
+#include <gtk/gtk.h>
+#include <gdk/gdkx.h>
+
+#define IFACE "com.canonical.dbusmenu"
+#define LAYOUT_DEBOUNCE_MS 30
+
+static const char INTROSPECTION[] =
+    "<node><interface name='" IFACE "'>"
+    "<property name='Version' type='u' access='read'/>"
+    "<property name='TextDirection' type='s' access='read'/>"
+    "<property name='Status' type='s' access='read'/>"
+    "<property name='IconThemePath' type='as' access='read'/>"
+    "<method name='GetLayout'><arg type='i' direction='in'/><arg type='i' direction='in'/>"
+    "  <arg type='as' direction='in'/><arg type='u' direction='out'/><arg type='(ia{sv}av)' direction='out'/></method>"
+    "<method name='GetGroupProperties'><arg type='ai' direction='in'/><arg type='as' direction='in'/>"
+    "  <arg type='a(ia{sv})' direction='out'/></method>"
+    "<method name='GetProperty'><arg type='i' direction='in'/><arg type='s' direction='in'/>"
+    "  <arg type='v' direction='out'/></method>"
+    "<method name='Event'><arg type='i' direction='in'/><arg type='s' direction='in'/>"
+    "  <arg type='v' direction='in'/><arg type='u' direction='in'/></method>"
+    "<method name='EventGroup'><arg type='a(isvu)' direction='in'/><arg type='ai' direction='out'/></method>"
+    "<method name='AboutToShow'><arg type='i' direction='in'/><arg type='b' direction='out'/></method>"
+    "<method name='AboutToShowGroup'><arg type='ai' direction='in'/><arg type='ai' direction='out'/>"
+    "  <arg type='ai' direction='out'/></method>"
+    "<signal name='LayoutUpdated'><arg type='u'/><arg type='i'/></signal>"
+    "<signal name='ItemsPropertiesUpdated'><arg type='a(ia{sv})'/><arg type='a(ias)'/></signal>"
+    "</interface></node>";
+
+// One exported menu bar. Item ids are stable per widget; 0 is the menu bar itself.
+typedef struct {
+    GtkWidget *menubar;
+    GtkWidget *toplevel;
+    char *path;
+    guint registration;
+    guint revision;
+    guint layout_timeout;
+    int next_id;
+    GHashTable *items;   // id -> GtkMenuItem*, not owned
+    GHashTable *watched; // GObject* we hold signal handlers and a weak ref on
+    GPtrArray *shown;    // GtkMenu* we showed for AboutToShow, hidden on "closed"
+} Export;
+
+static GDBusConnection *bus;
+static GDBusInterfaceInfo *iface_info;
+static GQuark export_quark; // on the menu bar and its toplevel: Export*
+static GQuark id_quark;     // on each item: its id
+
+static void schedule_layout(Export *e);
+
+// ---- Widget watching ------------------------------------------------------
+
+static void forget(gpointer data, GObject *gone) {
+    Export *e = data;
+    g_hash_table_remove(e->watched, gone);
+    int id = GPOINTER_TO_INT(g_object_get_qdata(gone, id_quark));
+    if (id)
+        g_hash_table_remove(e->items, GINT_TO_POINTER(id));
+    g_ptr_array_remove(e->shown, gone);
+}
+
+static void on_change(Export *e) {
+    schedule_layout(e);
+}
+
+static void watch(Export *e, gpointer object, const char *const signals[]) {
+    if (g_hash_table_contains(e->watched, object))
+        return;
+    g_hash_table_add(e->watched, object);
+    g_object_weak_ref(object, forget, e);
+    for (int i = 0; signals[i]; i++)
+        g_signal_connect_swapped(object, signals[i], G_CALLBACK(on_change), e);
+}
+
+static const char *const SHELL_SIGNALS[] = {"insert", "remove", NULL};
+static const char *const ITEM_SIGNALS[] = {"notify::sensitive", "notify::visible", "notify::submenu", NULL};
+static const char *const CHECK_SIGNALS[] = {"notify::sensitive", "notify::visible", "notify::submenu", "toggled", NULL};
+static const char *const LABEL_SIGNALS[] = {"notify::label", NULL};
+
+static int item_id(Export *e, GtkWidget *item) {
+    int id = GPOINTER_TO_INT(g_object_get_qdata(G_OBJECT(item), id_quark));
+    if (!id) {
+        id = ++e->next_id;
+        g_object_set_qdata(G_OBJECT(item), id_quark, GINT_TO_POINTER(id));
+    }
+    g_hash_table_insert(e->items, GINT_TO_POINTER(id), item);
+    watch(e, item, GTK_IS_CHECK_MENU_ITEM(item) ? CHECK_SIGNALS : ITEM_SIGNALS);
+    return id;
+}
+
+static GtkWidget *item_by_id(Export *e, int id) {
+    return id == 0 ? e->menubar : g_hash_table_lookup(e->items, GINT_TO_POINTER(id));
+}
+
+// The menu an id opens: the menu bar for 0, else the item's submenu.
+static GtkWidget *shell_of(Export *e, GtkWidget *widget) {
+    return widget == e->menubar ? widget : gtk_menu_item_get_submenu(GTK_MENU_ITEM(widget));
+}
+
+// SWT and others pack an image and a GtkAccelLabel in a box, so search the item's children.
+static GtkLabel *find_label(GtkWidget *widget) {
+    if (GTK_IS_LABEL(widget))
+        return GTK_LABEL(widget);
+    if (!GTK_IS_CONTAINER(widget))
+        return NULL;
+    GList *children = gtk_container_get_children(GTK_CONTAINER(widget));
+    GtkLabel *found = NULL;
+    for (GList *l = children; l && !found; l = l->next)
+        found = find_label(l->data);
+    g_list_free(children);
+    return found;
+}
+
+// ---- Properties -----------------------------------------------------------
+
+// dbusmenu labels use GTK's mnemonic syntax, so escape underscores of a plain label.
+static char *dbusmenu_label(GtkLabel *label) {
+    const char *text = gtk_label_get_label(label);
+    if (gtk_label_get_use_underline(label))
+        return g_strdup(text);
+    g_auto(GStrv) parts = g_strsplit(text, "_", -1);
+    return g_strjoinv("__", parts);
+}
+
+static void add_shortcut(GVariantBuilder *props, GtkLabel *label) {
+    if (!GTK_IS_ACCEL_LABEL(label))
+        return;
+    guint key = 0;
+    GdkModifierType mods = 0;
+    gtk_accel_label_get_accel(GTK_ACCEL_LABEL(label), &key, &mods);
+    const char *name = key ? gdk_keyval_name(key) : NULL;
+    if (!name)
+        return;
+    GVariantBuilder combo;
+    g_variant_builder_init(&combo, G_VARIANT_TYPE("as"));
+    if (mods & GDK_CONTROL_MASK)
+        g_variant_builder_add(&combo, "s", "Control");
+    if (mods & GDK_MOD1_MASK)
+        g_variant_builder_add(&combo, "s", "Alt");
+    if (mods & GDK_SHIFT_MASK)
+        g_variant_builder_add(&combo, "s", "Shift");
+    if (mods & (GDK_SUPER_MASK | GDK_MOD4_MASK))
+        g_variant_builder_add(&combo, "s", "Super");
+    g_variant_builder_add(&combo, "s", name);
+    GVariant *combos[] = {g_variant_builder_end(&combo)};
+    g_variant_builder_add(props, "{sv}", "shortcut", g_variant_new_array(G_VARIANT_TYPE("as"), combos, 1));
+}
+
+static GVariant *properties(Export *e, GtkWidget *widget) {
+    GVariantBuilder props;
+    g_variant_builder_init(&props, G_VARIANT_TYPE("a{sv}"));
+    if (widget == e->menubar) {
+        g_variant_builder_add(&props, "{sv}", "children-display", g_variant_new_string("submenu"));
+        return g_variant_builder_end(&props);
+    }
+    if (!gtk_widget_get_visible(widget))
+        g_variant_builder_add(&props, "{sv}", "visible", g_variant_new_boolean(FALSE));
+    if (GTK_IS_SEPARATOR_MENU_ITEM(widget)) {
+        g_variant_builder_add(&props, "{sv}", "type", g_variant_new_string("separator"));
+        return g_variant_builder_end(&props);
+    }
+    if (!gtk_widget_get_sensitive(widget))
+        g_variant_builder_add(&props, "{sv}", "enabled", g_variant_new_boolean(FALSE));
+    GtkLabel *label = find_label(widget);
+    if (label) {
+        watch(e, label, LABEL_SIGNALS);
+        g_variant_builder_add(&props, "{sv}", "label", g_variant_new_take_string(dbusmenu_label(label)));
+        add_shortcut(&props, label);
+    }
+    if (GTK_IS_CHECK_MENU_ITEM(widget)) {
+        GtkCheckMenuItem *check = GTK_CHECK_MENU_ITEM(widget);
+        gboolean radio = GTK_IS_RADIO_MENU_ITEM(widget) || gtk_check_menu_item_get_draw_as_radio(check);
+        g_variant_builder_add(&props, "{sv}", "toggle-type", g_variant_new_string(radio ? "radio" : "checkmark"));
+        g_variant_builder_add(&props, "{sv}", "toggle-state", g_variant_new_int32(gtk_check_menu_item_get_active(check)));
+    }
+    if (gtk_menu_item_get_submenu(GTK_MENU_ITEM(widget)))
+        g_variant_builder_add(&props, "{sv}", "children-display", g_variant_new_string("submenu"));
+    return g_variant_builder_end(&props);
+}
+
+// ---- Layout ---------------------------------------------------------------
+
+static GVariant *layout(Export *e, GtkWidget *widget, int id, int depth) {
+    GVariantBuilder children;
+    g_variant_builder_init(&children, G_VARIANT_TYPE("av"));
+    GtkWidget *shell = shell_of(e, widget);
+    if (shell && depth != 0) {
+        watch(e, shell, SHELL_SIGNALS);
+        GList *kids = gtk_container_get_children(GTK_CONTAINER(shell));
+        for (GList *l = kids; l; l = l->next) {
+            GtkWidget *child = l->data;
+            if (!GTK_IS_MENU_ITEM(child))
+                continue;
+            g_variant_builder_add(&children, "v", layout(e, child, item_id(e, child), depth < 0 ? depth : depth - 1));
+        }
+        g_list_free(kids);
+    }
+    return g_variant_new("(i@a{sv}av)", id, properties(e, widget), &children);
+}
+
+static gboolean emit_layout_updated(gpointer data) {
+    Export *e = data;
+    e->layout_timeout = 0;
+    e->revision++;
+    g_dbus_connection_emit_signal(bus, NULL, e->path, IFACE, "LayoutUpdated",
+        g_variant_new("(ui)", e->revision, 0), NULL);
+    return G_SOURCE_REMOVE;
+}
+
+static void schedule_layout(Export *e) {
+    if (!e->layout_timeout)
+        e->layout_timeout = g_timeout_add(LAYOUT_DEBOUNCE_MS, emit_layout_updated, e);
+}
+
+// ---- Events ---------------------------------------------------------------
+
+static gboolean activate_later(gpointer item) {
+    gtk_menu_item_activate(GTK_MENU_ITEM(item));
+    return G_SOURCE_REMOVE;
+}
+
+// Toolkits like SWT fill and update a menu from its GtkWidget::show handler, so
+// AboutToShow shows the (never mapped) GtkMenu, and "closed" hides it again.
+static gboolean show_menu(Export *e, int id) {
+    GtkWidget *widget = item_by_id(e, id);
+    GtkWidget *menu = widget && widget != e->menubar ? gtk_menu_item_get_submenu(GTK_MENU_ITEM(widget)) : NULL;
+    if (menu && !gtk_widget_get_visible(menu)) {
+        gtk_widget_show(menu);
+        watch(e, menu, SHELL_SIGNALS);
+        g_ptr_array_add(e->shown, menu);
+    }
+    return e->layout_timeout != 0;
+}
+
+static void hide_shown(Export *e) {
+    while (e->shown->len > 0) {
+        GtkWidget *menu = g_ptr_array_steal_index(e->shown, e->shown->len - 1);
+        if (!gtk_widget_get_mapped(menu)) // the app opened it itself meanwhile: leave it
+            gtk_widget_hide(menu);
+    }
+}
+
+static void handle_event(Export *e, int id, const char *event) {
+    GtkWidget *widget = item_by_id(e, id);
+    if (!widget)
+        return;
+    if (g_str_equal(event, "clicked") && widget != e->menubar)
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, activate_later, g_object_ref(widget), g_object_unref);
+    else if (g_str_equal(event, "opened"))
+        show_menu(e, id);
+    else if (g_str_equal(event, "closed"))
+        hide_shown(e);
+}
+
+// ---- D-Bus ----------------------------------------------------------------
+
+static void method_call(GDBusConnection *connection, const char *sender, const char *path, const char *iface,
+                        const char *method, GVariant *params, GDBusMethodInvocation *invocation, gpointer data) {
+    Export *e = data;
+    if (g_str_equal(method, "GetLayout")) {
+        int parent, depth;
+        g_variant_get(params, "(ii^a&s)", &parent, &depth, NULL);
+        GtkWidget *widget = item_by_id(e, parent);
+        if (!widget) {
+            g_dbus_method_invocation_return_error(invocation, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS, "no item %d", parent);
+            return;
+        }
+        g_dbus_method_invocation_return_value(invocation,
+            g_variant_new("(u@(ia{sv}av))", e->revision, layout(e, widget, parent, depth)));
+    } else if (g_str_equal(method, "GetGroupProperties")) {
+        GVariantIter *ids;
+        int id;
+        GVariantBuilder out;
+        g_variant_builder_init(&out, G_VARIANT_TYPE("a(ia{sv})"));
+        g_variant_get(params, "(ai^a&s)", &ids, NULL);
+        while (g_variant_iter_loop(ids, "i", &id)) {
+            GtkWidget *widget = item_by_id(e, id);
+            if (widget)
+                g_variant_builder_add(&out, "(i@a{sv})", id, properties(e, widget));
+        }
+        g_variant_iter_free(ids);
+        g_dbus_method_invocation_return_value(invocation, g_variant_new("(a(ia{sv}))", &out));
+    } else if (g_str_equal(method, "GetProperty")) {
+        int id;
+        const char *name;
+        g_variant_get(params, "(i&s)", &id, &name);
+        GtkWidget *widget = item_by_id(e, id);
+        g_autoptr(GVariant) props = widget ? g_variant_ref_sink(properties(e, widget)) : NULL;
+        g_autoptr(GVariant) value = props ? g_variant_lookup_value(props, name, NULL) : NULL;
+        if (value)
+            g_dbus_method_invocation_return_value(invocation, g_variant_new("(v)", value));
+        else
+            g_dbus_method_invocation_return_error(invocation, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS, "no property %s", name);
+    } else if (g_str_equal(method, "Event")) {
+        int id;
+        const char *event;
+        g_variant_get(params, "(i&svu)", &id, &event, NULL, NULL);
+        handle_event(e, id, event);
+        g_dbus_method_invocation_return_value(invocation, NULL);
+    } else if (g_str_equal(method, "EventGroup")) {
+        GVariantIter *events;
+        int id;
+        const char *event;
+        g_variant_get(params, "(a(isvu))", &events);
+        while (g_variant_iter_loop(events, "(i&svu)", &id, &event, NULL, NULL))
+            handle_event(e, id, event);
+        g_variant_iter_free(events);
+        g_dbus_method_invocation_return_value(invocation, g_variant_new("(ai)", NULL));
+    } else if (g_str_equal(method, "AboutToShow")) {
+        int id;
+        g_variant_get(params, "(i)", &id);
+        g_dbus_method_invocation_return_value(invocation, g_variant_new("(b)", show_menu(e, id)));
+    } else if (g_str_equal(method, "AboutToShowGroup")) {
+        GVariantIter *ids;
+        int id;
+        GVariantBuilder updates;
+        g_variant_builder_init(&updates, G_VARIANT_TYPE("ai"));
+        g_variant_get(params, "(ai)", &ids);
+        while (g_variant_iter_loop(ids, "i", &id)) {
+            if (show_menu(e, id))
+                g_variant_builder_add(&updates, "i", id);
+        }
+        g_variant_iter_free(ids);
+        g_dbus_method_invocation_return_value(invocation, g_variant_new("(aiai)", &updates, NULL));
+    } else {
+        g_dbus_method_invocation_return_error(invocation, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD, "%s", method);
+    }
+}
+
+static GVariant *get_property(GDBusConnection *connection, const char *sender, const char *path, const char *iface,
+                              const char *name, GError **error, gpointer data) {
+    if (g_str_equal(name, "Version"))
+        return g_variant_new_uint32(3);
+    if (g_str_equal(name, "TextDirection"))
+        return g_variant_new_string(gtk_widget_get_default_direction() == GTK_TEXT_DIR_RTL ? "rtl" : "ltr");
+    if (g_str_equal(name, "Status"))
+        return g_variant_new_string("normal");
+    return g_variant_new_strv(NULL, 0);
+}
+
+static const GDBusInterfaceVTable VTABLE = {method_call, get_property, NULL, {0}};
+
+// ---- Export lifecycle -----------------------------------------------------
+
+static void unexport(Export *e) {
+    hide_shown(e);
+    g_dbus_connection_unregister_object(bus, e->registration);
+    if (e->layout_timeout)
+        g_source_remove(e->layout_timeout);
+    GHashTableIter iter;
+    gpointer object;
+    g_hash_table_iter_init(&iter, e->watched);
+    while (g_hash_table_iter_next(&iter, &object, NULL)) {
+        g_signal_handlers_disconnect_by_data(object, e);
+        g_object_weak_unref(object, forget, e);
+    }
+    g_object_set_qdata(G_OBJECT(e->menubar), export_quark, NULL);
+    g_object_set_qdata(G_OBJECT(e->toplevel), export_quark, NULL);
+    g_signal_handlers_disconnect_by_data(e->menubar, e);
+    g_signal_handlers_disconnect_by_data(e->toplevel, e);
+    g_hash_table_destroy(e->items);
+    g_hash_table_destroy(e->watched);
+    g_ptr_array_free(e->shown, TRUE);
+    g_free(e->path);
+    g_free(e);
+}
+
+static void export_menubar(GtkWidget *menubar) {
+    GtkWidget *toplevel = gtk_widget_get_toplevel(menubar);
+    GdkWindow *window = gtk_widget_get_window(toplevel);
+    if (!bus || !GTK_IS_WINDOW(toplevel) || !window || !GDK_IS_X11_WINDOW(window) ||
+        g_object_get_qdata(G_OBJECT(toplevel), export_quark))
+        return;
+    Export *e = g_new0(Export, 1);
+    e->menubar = menubar;
+    e->toplevel = toplevel;
+    e->path = g_strdup_printf("/com/canonical/menu/%lX", (unsigned long)gdk_x11_window_get_xid(window));
+    e->items = g_hash_table_new(NULL, NULL);
+    e->watched = g_hash_table_new(NULL, NULL);
+    e->shown = g_ptr_array_new();
+    g_autoptr(GError) error = NULL;
+    e->registration = g_dbus_connection_register_object(bus, e->path, iface_info, &VTABLE, e, NULL, &error);
+    if (!e->registration) {
+        g_warning("global-menu: cannot export %s: %s", e->path, error->message);
+        g_hash_table_destroy(e->items);
+        g_hash_table_destroy(e->watched);
+        g_ptr_array_free(e->shown, TRUE);
+        g_free(e->path);
+        g_free(e);
+        return;
+    }
+    g_object_set_qdata(G_OBJECT(menubar), export_quark, e);
+    g_object_set_qdata(G_OBJECT(toplevel), export_quark, e);
+    g_signal_connect_swapped(menubar, "destroy", G_CALLBACK(unexport), e);
+    g_signal_connect_swapped(toplevel, "unrealize", G_CALLBACK(unexport), e);
+
+    // The same connection a GtkApplication would advertise, so overwriting is harmless.
+    const char *name = g_dbus_connection_get_unique_name(bus);
+    gdk_property_change(window, gdk_atom_intern_static_string("_GTK_UNIQUE_BUS_NAME"),
+        gdk_atom_intern_static_string("UTF8_STRING"), 8, GDK_PROP_MODE_REPLACE, (const guchar *)name, strlen(name));
+}
+
+static gboolean on_map(GSignalInvocationHint *hint, guint n_params, const GValue *params, gpointer data) {
+    GtkWidget *widget = g_value_get_object(&params[0]);
+    if (GTK_IS_MENU_BAR(widget) && !g_object_get_qdata(G_OBJECT(widget), export_quark))
+        export_menubar(widget);
+    return TRUE;
+}
+
+G_MODULE_EXPORT void gtk_module_init(gint *argc, gchar ***argv) {
+    g_autoptr(GError) error = NULL;
+    bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &error);
+    if (!bus) {
+        g_warning("global-menu: no session bus: %s", error->message);
+        return;
+    }
+    GDBusNodeInfo *node = g_dbus_node_info_new_for_xml(INTROSPECTION, NULL);
+    iface_info = g_dbus_interface_info_ref(node->interfaces[0]);
+    g_dbus_node_info_unref(node);
+    export_quark = g_quark_from_static_string("global-menu-export");
+    id_quark = g_quark_from_static_string("global-menu-id");
+    g_type_class_ref(GTK_TYPE_MENU_BAR); // modules load before GtkWidget registers its signals
+    g_signal_add_emission_hook(g_signal_lookup("map", GTK_TYPE_WIDGET), 0, on_map, NULL, NULL);
+}
+
+// Keep the module loaded: it owns emission hooks and exported objects.
+G_MODULE_EXPORT const gchar *g_module_check_init(GModule *module) {
+    g_module_make_resident(module);
+    return NULL;
+}
