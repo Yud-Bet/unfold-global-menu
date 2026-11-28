@@ -19,6 +19,8 @@ class DbusMenu implements MenuHandle {
     readonly #listeners: (() => void)[] = [];
     readonly #signalSub: number;
     #items: readonly MenuItem[] = [];
+    // Submenus already sent AboutToShow. A rebuilt menu gets new ids, so each id is asked once.
+    readonly #asked = new Set<MenuItemId>();
     #inflight: Promise<void> | null = null;
     #dirty = false;
     #destroyed = false;
@@ -92,13 +94,15 @@ class DbusMenu implements MenuHandle {
 
     // Electron and Chromium fill each submenu only after AboutToShow, and GNOME will not
     // open an empty menu, so the click that would send AboutToShow never happens. Ask for
-    // every empty submenu up front, level by level. Electron answers false even when it
-    // did fill the menu, so refetch regardless of the reply.
+    // every empty submenu up front, level by level, and again whenever the app rebuilds the
+    // menu. Electron answers false even when it did fill the menu, so refetch regardless.
     async prefetch(): Promise<void> {
         for (let depth = 0; depth < PREFETCH_DEPTH && !this.#destroyed; depth++) {
-            const empty = emptySubmenus(this.#items);
+            const empty = emptySubmenus(this.#items).filter(id => !this.#asked.has(id));
             if (empty.length === 0)
                 return;
+            for (const id of empty)
+                this.#asked.add(id);
             await Promise.all(empty.map(id =>
                 this.#call('AboutToShow', new GLib.Variant('(i)', [Number(id)]), '(b)').catch(() => null)));
             await this.fetch();
@@ -106,7 +110,7 @@ class DbusMenu implements MenuHandle {
     }
 
     #refetch(): void {
-        this.fetch().catch(e => console.error('global-menu: dbusmenu GetLayout failed', e));
+        this.fetch().then(() => this.prefetch()).catch(e => console.error('global-menu: dbusmenu GetLayout failed', e));
     }
 
     #call(method: string, args: GLib.Variant, reply: string): Promise<GLib.Variant> {
