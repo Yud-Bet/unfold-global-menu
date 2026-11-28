@@ -198,7 +198,9 @@ export const gmenuSource: MenuSource = {
             roots.push({label: null, model: Gio.DBusMenuModel.get(bus, gtk.busName, gtk.menubarPath)});
         const menu = liveMenu('gmenu', roots, actionGroups(gtk), 'disable');
         await menu.settled();
-        if (menu.items().length === 0) {
+        // An exporter's menubar is a real GtkMenuBar, so empty only means the app has not
+        // answered yet (DBeaver stalls while starting up). Keep it; items-changed fills it in.
+        if (menu.items().length === 0 && !exporterPath(gtk)) {
             menu.destroy();
             return null;
         }
