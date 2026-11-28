@@ -155,6 +155,7 @@ Run these commands in `extension/`.
 | `npm run install` | Packs the extension and installs the zip with `gnome-extensions install`. It does not enable the extension. |
 | `npm run nested` | Runs the extension in a nested GNOME Shell with its own session bus, dconf database, and extensions folder. |
 | `npm run verify` | Starts test apps in the nested shell, reads the panel menu, and saves screenshots. The checks are in `tools/verify.py`. |
+| `sh tools/containers/verify.sh 25.10` | Runs the same checks headless in a Docker container with another Ubuntu release's GNOME Shell. The tag picks the release, from `24.10` (GNOME 47) to `26.10` (GNOME 51). Output goes to `verify-out/<tag>/`. |
 | `npm run check:dbusmenu` | Starts a fake dbusmenu app on a private bus and checks that the registrar and the dbusmenu source can read and click its menu. |
 
 npm runs the `install` script on every `npm install` and `npm ci` in `extension/`. Adding a dependency therefore also builds the extension and installs it to your real extensions folder.

@@ -1,0 +1,12 @@
+# Fedora twin of Dockerfile. fedora:41 (GNOME 47) segfaults headless here even with no extensions; fedora:42+ boots.
+ARG BASE=fedora:42
+FROM ${BASE}
+RUN dnf install -y --setopt=install_weak_deps=False \
+        gnome-shell gnome-settings-daemon xorg-x11-server-Xwayland dbus-daemon dbus-tools \
+        dconf gsettings-desktop-schemas python3 python3-gobject gtk3 gjs zip unzip findutils \
+        nautilus gnome-calculator transmission-gtk libreoffice-writer libreoffice-gtk3 \
+        dejavu-sans-fonts adwaita-icon-theme \
+    && dnf clean all
+# Xwayland aborts the shell unless it can create its socket here.
+RUN useradd -m -u 1000 tester && mkdir -m 1777 -p /tmp/.X11-unix
+USER tester

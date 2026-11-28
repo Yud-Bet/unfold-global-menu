@@ -8,6 +8,8 @@ mkdir -p "$kit" && cp "$here/testkit/metadata.json" "$here/testkit/extension.js"
 gsettings set org.gnome.shell disable-user-extensions false
 gsettings set org.gnome.shell enabled-extensions "${GM_EXTENSIONS:-['unfold-global-menu@yud-bet', 'unfold-global-menu-testkit@local']}"
 gsettings set org.gnome.shell welcome-dialog-last-shown-version '999'
+# Lets a shell newer than metadata.json's shell-version load the extension, to test a port.
+gsettings set org.gnome.shell disable-extension-version-validation "${GM_ANY_VERSION:-false}"
 gsettings set org.gnome.desktop.interface enable-animations false
 
 /usr/bin/python3 "$here/fake-systemd.py" &
@@ -29,8 +31,17 @@ else
     wl="unfold-global-menu-wl-$$"
     marker="$GM_NESTED_DIR/.started"
     touch "$marker"
+    # headless: no window at all, for containers. GNOME 49 renamed --nested to --devkit.
+    if [ "${GM_BACKEND:-wayland}" = headless ]; then
+        mode="--headless --virtual-monitor 1280x800"
+    elif [ "$(gnome-shell --version | sed 's/[^0-9]*\([0-9]*\).*/\1/')" -ge 49 ]; then
+        mode=--devkit
+    else
+        mode=--nested
+    fi
+    # shellcheck disable=SC2086 # $mode is a list of flags
     MUTTER_DEBUG_DUMMY_MODE_SPECS=${MUTTER_DEBUG_DUMMY_MODE_SPECS:-1280x800} \
-        ${GM_GDB:+gdb -batch -ex run -ex "thread apply 1 bt 40" --args} gnome-shell --nested --wayland --wayland-display="$wl" >"$log" 2>&1 &
+        ${GM_GDB:+gdb -batch -ex run -ex "thread apply 1 bt 40" --args} gnome-shell $mode --wayland --wayland-display="$wl" >"$log" 2>&1 &
     shell=$!
     trap 'kill $shell $fake_systemd 2>/dev/null; wait $shell 2>/dev/null || true' EXIT INT TERM
 fi

@@ -145,6 +145,14 @@ def show_panel(title):
 
 def screenshot(name):
     path = os.path.join(OUT, f"{name}.png")
+    if not os.environ.get("GM_HOST_DISPLAY"):
+        # Headless: no host window to grab, so ask the shell itself (unsafe mode allows it).
+        ok, _ = BUS.call_sync("org.gnome.Shell.Screenshot", "/org/gnome/Shell/Screenshot",
+                              "org.gnome.Shell.Screenshot", "Screenshot",
+                              GLib.Variant("(bbs)", (False, False, path)), GLib.VariantType("(bs)"),
+                              Gio.DBusCallFlags.NONE, 10000, None).unpack()
+        log(f"screenshot {path}: {'ok' if ok else 'failed'}")
+        return
     env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}
     env["DISPLAY"] = os.environ["GM_HOST_DISPLAY"]
     r = subprocess.run(["/usr/bin/python3", os.path.join(HERE, "shot.py"), path],
