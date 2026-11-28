@@ -222,6 +222,7 @@ interface Level {
     readonly source: PopupMenu.PopupMenuItem;
     readonly menu: PopupMenu.PopupMenu;
     readonly grab: Clutter.Grab;
+    readonly events: number; // the captured-event handler
 }
 
 // A panel menu whose submenus open as their own menus beside the parent item, like macOS.
@@ -335,13 +336,13 @@ class Cascade {
             item.get_theme_node().get_padding(St.Side.TOP));
         // Keep the item highlighted while its submenu holds the focus. The theme styles :focus.
         item.add_style_pseudo_class('focus');
-        menu.actor.connect('captured-event', (_a: unknown, event: Clutter.Event) => this.#onEvent(depth, event));
+        const events = menu.actor.connect('captured-event', (_a: unknown, event: Clutter.Event) => this.#onEvent(depth, event));
         // The menu closes itself too, for example when its item unmaps.
         onOpenChanged(menu, open => {
             if (!open)
                 this.#closeFrom(depth);
         });
-        this.#levels.push({source: item, menu, grab});
+        this.#levels.push({source: item, menu, grab, events});
         return true;
     }
 
@@ -354,9 +355,11 @@ class Cascade {
     #drop(depth: number): void {
         this.#cancelClose();
         while (this.#levels.length > depth) {
-            const {source, menu, grab} = this.#levels.pop()!;
+            const {source, menu, grab, events} = this.#levels.pop()!;
             // Before popModal, which gives the focus back to the item and so restyles it.
             source.remove_style_pseudo_class('focus');
+            // popModal sends the menu a last crossing event, and the menu has left #levels.
+            menu.actor.disconnect(events);
             Main.popModal(grab);
             menu.destroy();
         }
