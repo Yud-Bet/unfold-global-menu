@@ -11,9 +11,17 @@ type Gtk = NonNullable<WindowInfo['gtk']>;
 // The window's exported action groups, keyed by the prefix menus use ("app.quit", "win.close").
 export type ActionGroups = ReadonlyMap<string, Gio.DBusActionGroup>;
 
+// appmenu-gtk-module (and unity-gtk-module before it) exports a plain GtkMenuBar, as in
+// SWT and other non-GApplication apps, with its actions as group "unity" on the menubar path.
+const MENUBAR_EXPORTER_PATH = /^\/(org\/appmenu|com\/canonical\/unity)\/gtk\//;
+
+function exporterPath(gtk: Gtk): string | null {
+    return gtk.menubarPath && MENUBAR_EXPORTER_PATH.test(gtk.menubarPath) ? gtk.menubarPath : null;
+}
+
 export function actionGroups(gtk: Gtk): ActionGroups {
     const groups = new Map<string, Gio.DBusActionGroup>();
-    for (const [prefix, path] of [['app', gtk.applicationPath], ['win', gtk.windowPath]] as const) {
+    for (const [prefix, path] of [['app', gtk.applicationPath], ['win', gtk.windowPath], ['unity', exporterPath(gtk)]] as const) {
         if (!path)
             continue;
         const group = Gio.DBusActionGroup.get(Gio.DBus.session, gtk.busName, path);
