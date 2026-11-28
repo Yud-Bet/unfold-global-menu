@@ -27,8 +27,17 @@ const CHARACTER_KEYS: Readonly<Record<string, string>> = {
     '\u007f': 'Delete',
 };
 
+// X keysym names that read better as the key itself (GTK accels and SWT shortcuts use them).
+const KEYSYM_KEYS: Readonly<Record<string, string>> = {
+    Return: 'Enter', ISO_Enter: 'Enter', KP_Enter: 'Enter',
+    minus: '-', plus: '+', equal: '=', comma: ',', period: '.', slash: '/', backslash: '\\',
+    semicolon: ';', apostrophe: "'", grave: '`', bracketleft: '[', bracketright: ']',
+    KP_Add: '+', KP_Subtract: '-', KP_Multiply: '*', KP_Divide: '/',
+};
+
 function keyName(key: string): string {
-    return CHARACTER_KEYS[key] ?? (key.length === 1 ? key.toUpperCase() : key.charAt(0).toUpperCase() + key.slice(1));
+    return CHARACTER_KEYS[key] ?? KEYSYM_KEYS[key] ??
+        (key.length === 1 ? key.toUpperCase() : key.charAt(0).toUpperCase() + key.slice(1));
 }
 
 // GTK accelerator ("<Primary><Shift>n") -> "Ctrl+Shift+N".

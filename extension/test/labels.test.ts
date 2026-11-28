@@ -34,3 +34,10 @@ test('parseXid reads the hex window id from X11 descriptions only', () => {
     assert.equal(parseXid('W12'), null);
     assert.equal(parseXid(null), null);
 });
+
+test('keysym names of punctuation and Enter keys read as the key', () => {
+    assert.equal(formatDbusShortcut([['Control', 'bracketright']]), 'Ctrl+]');
+    assert.equal(formatDbusShortcut([['Control', 'Alt', 'ISO_Enter']]), 'Ctrl+Alt+Enter');
+    assert.equal(formatGtkAccel('<Primary>minus'), 'Ctrl+-');
+    assert.equal(formatGtkAccel('<Primary>KP_Enter'), 'Ctrl+Enter');
+});
