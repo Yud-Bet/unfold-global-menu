@@ -45,8 +45,7 @@ DUMP_JS = r"""
     const items = menu => menu._getMenuItems().map(item => {
         if (item instanceof PopupMenu.PopupSeparatorMenuItem) return '---';
         const o = {label: item.label?.text ?? text(item), sensitive: item.sensitive};
-        if (item instanceof PopupMenu.PopupSubMenuMenuItem) o.children = items(item.menu);
-        else if (item._ornament !== PopupMenu.Ornament.HIDDEN) o.ornament = item._ornament;
+        if (item._ornament !== PopupMenu.Ornament.HIDDEN) o.ornament = item._ornament;
         return o;
     });
     const box = Main.panel._leftBox.get_children();
@@ -71,8 +70,9 @@ const findItem = (menu, path) => {
     const [head, ...rest] = path;
     const item = menu._getMenuItems().find(i => i.label?.text === head);
     if (!item || rest.length === 0) return item;
-    item.menu.open(false);
-    return findItem(item.menu, rest);
+    item.activate(null); // a submenu item opens its submenu beside it
+    const sub = Main.uiGroup.get_children().map(a => a._delegate).find(m => m?.sourceActor === item && m.isOpen);
+    return sub && findItem(sub, rest);
 };
 """
 

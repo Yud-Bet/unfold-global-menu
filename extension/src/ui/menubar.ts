@@ -3,11 +3,13 @@
 // across buttons switches menus like a menu bar.
 
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
+import Shell from 'gi://Shell';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import type {BarState, MenuHandle, MenuItem} from '../model.ts';
+import type {BarState, MenuHandle, MenuItem, MenuItemId} from '../model.ts';
 import {APP_ROOT, describeTree, topLevels, type TopLevel} from '../bar.ts';
 
 interface PanelBoxes {
@@ -30,7 +32,7 @@ type Entry =
 
 interface Shown {
     readonly button: PanelMenu.Button;
-    readonly openSubmenus: Set<string>;
+    readonly cascade: Cascade | null;
     signature: string;
 }
 
@@ -99,9 +101,7 @@ export class MenuBar {
             box.set_child_at_index(shown.button.container, first + i);
             if (shown.signature !== signature && entry.kind === 'menu') {
                 shown.signature = signature;
-                const menu = shown.button.menu as PopupMenu.PopupMenu;
-                menu.removeAll();
-                fill(menu, entry.top.children, entry.handle, shown.openSubmenus);
+                shown.cascade?.fill(entry.top.children);
             }
         });
     }
@@ -137,7 +137,7 @@ export class MenuBar {
                 });
                 (button.menu as PopupMenu.PopupMenu).addMenuItem(menuItem);
             }
-            this.#shown.set(entry.key, {button, openSubmenus: new Set(), signature});
+            this.#shown.set(entry.key, {button, cascade: null, signature});
             return button;
         }
         const {top, handle} = entry;
@@ -148,9 +148,9 @@ export class MenuBar {
         // Hang the menu from the button's left edge, like a menu bar, instead of centering it.
         menu.setSourceAlignment(0);
         onOpenChanged(menu, open => (open ? handle.aboutToShow(top.id) : handle.closed(top.id)));
-        const openSubmenus = new Set<string>();
-        fill(menu, top.children, handle, openSubmenus);
-        this.#shown.set(entry.key, {button, openSubmenus, signature});
+        const cascade = new Cascade(menu, handle);
+        cascade.fill(top.children);
+        this.#shown.set(entry.key, {button, cascade, signature});
         return button;
     }
 
@@ -176,39 +176,284 @@ const ORNAMENTS = {
     radio: [PopupMenu.Ornament.NO_DOT, PopupMenu.Ornament.DOT],
 } as const;
 
-// `openSubmenus` survives refills, so a submenu that the app fills lazily stays open.
-function fill(menu: PopupMenu.PopupMenuBase, items: readonly MenuItem[], handle: MenuHandle, openSubmenus: Set<string>): void {
-    for (const item of items) {
-        if (item.kind === 'separator') {
-            menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        } else if (item.kind === 'action') {
-            const entry = new PopupMenu.PopupMenuItem(item.label);
-            if (item.toggle)
-                entry.setOrnament(ORNAMENTS[item.toggle.type][Number(item.toggle.on)]);
-            if (item.accel) {
-                entry.add_child(new St.Label({
-                    text: item.accel, style_class: 'global-menu-accel', x_expand: true, x_align: Clutter.ActorAlign.END,
-                }));
+// @girs/gnome-shell types global.stage as a plain actor.
+const stage = () => global.stage as Clutter.Stage;
+
+function panelButtonAt(actor: Clutter.Actor): PanelMenu.Button | null {
+    for (let a: Clutter.Actor | null = actor; a; a = a.get_parent()) {
+        if (a instanceof PanelMenu.Button)
+            return a.reactive && Main.panel.contains(a) ? a : null;
+    }
+    return null;
+}
+
+// How long the pointer may cross other items on its way into an open submenu.
+const CLOSE_DELAY_MS = 200;
+// How many pointer positions back the aim triangle starts.
+const TRAIL = 4;
+
+type Point = readonly [number, number];
+
+// Whether the pointer, moving from `from` to `to`, heads for the near edge of `menu`: macOS's aim
+// triangle. Moving down a list of submenu items fails it, so their submenus switch at once.
+function aimsAt(from: Point, to: Point, menu: Clutter.Actor, source: Clutter.Actor): boolean {
+    const [x, y] = menu.get_transformed_position();
+    const [w, h] = menu.get_transformed_size();
+    const edge = x < source.get_transformed_position()[0] ? x + w : x;
+    const corners: Point[] = [from, [edge, y], [edge, y + h]];
+    const sides = corners.map((a, i) => {
+        const b = corners[(i + 1) % 3];
+        return Math.sign((b[0] - a[0]) * (to[1] - a[1]) - (b[1] - a[1]) * (to[0] - a[0]));
+    });
+    return !sides.includes(1) || !sides.includes(-1);
+}
+
+type Submenu = Extract<MenuItem, {kind: 'submenu'}>;
+
+// A submenu item and the menu level it sits in: 0 for the panel menu.
+interface Source {
+    readonly item: PopupMenu.PopupMenuItem;
+    readonly node: Submenu;
+    readonly depth: number;
+}
+
+// One open submenu. Its grab sits on top of its parent's, so only the deepest open menu gets events.
+interface Level {
+    readonly source: PopupMenu.PopupMenuItem;
+    readonly menu: PopupMenu.PopupMenu;
+    readonly grab: Clutter.Grab;
+}
+
+// A panel menu whose submenus open as their own menus beside the parent item, like macOS.
+class Cascade {
+    readonly #root: PopupMenu.PopupMenu;
+    readonly #handle: MenuHandle;
+    readonly #levels: Level[] = [];
+    readonly #sources = new Map<MenuItemId, Source>();
+    // The ids of the open submenus, outermost first. Refills keep it, so the
+    // submenus stay open when the app fills one of them lazily.
+    #path: MenuItemId[] = [];
+    #closeTimer = 0;
+    #trail: Point[] = [];
+
+    constructor(root: PopupMenu.PopupMenu, handle: MenuHandle) {
+        this.#root = root;
+        this.#handle = handle;
+        onOpenChanged(root, open => {
+            if (!open)
+                this.#closeFrom(0);
+        });
+    }
+
+    fill(items: readonly MenuItem[]): void {
+        this.#drop(0);
+        this.#sources.clear();
+        this.#root.removeAll();
+        this.#fill(this.#root, items, 0);
+        for (const id of this.#path) {
+            const source = this.#sources.get(id);
+            if (!source) {
+                this.#path.length = this.#levels.length;
+                break;
             }
-            entry.setSensitive(item.enabled);
-            entry.connect('activate', () => handle.activate(item.id));
-            menu.addMenuItem(entry);
-        } else {
-            const sub = new PopupMenu.PopupSubMenuMenuItem(item.label, false);
-            sub.setSensitive(item.enabled);
-            fill(sub.menu, item.children, handle, openSubmenus);
-            menu.addMenuItem(sub);
-            const reopen = openSubmenus.has(item.id);
-            if (reopen)
-                sub.menu.open(false);
-            onOpenChanged(sub.menu, open => {
-                if (!open) {
-                    openSubmenus.delete(item.id);
-                    return;
-                }
-                openSubmenus.add(item.id);
-                handle.aboutToShow(item.id);
-            });
+            if (!this.#open(source, false))
+                break;
         }
+    }
+
+    #fill(menu: PopupMenu.PopupMenuBase, items: readonly MenuItem[], depth: number): void {
+        for (const item of items) {
+            if (item.kind === 'separator') {
+                menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+            } else if (item.kind === 'action') {
+                const entry = new PopupMenu.PopupMenuItem(item.label);
+                if (item.toggle)
+                    entry.setOrnament(ORNAMENTS[item.toggle.type][Number(item.toggle.on)]);
+                if (item.accel) {
+                    entry.add_child(new St.Label({
+                        text: item.accel, style_class: 'global-menu-accel', x_expand: true, x_align: Clutter.ActorAlign.END,
+                    }));
+                }
+                entry.setSensitive(item.enabled);
+                entry.connect('activate', () => this.#handle.activate(item.id));
+                menu.addMenuItem(entry);
+            } else {
+                const entry = new PopupMenu.PopupMenuItem(item.label);
+                const arrow = PopupMenu.arrowIcon(St.Side.RIGHT);
+                arrow.x_expand = true;
+                arrow.x_align = Clutter.ActorAlign.END;
+                entry.add_child(arrow);
+                entry.setSensitive(item.enabled);
+                const source: Source = {item: entry, node: item, depth};
+                this.#sources.set(item.id, source);
+                // Opening replaces activating, so the parent menu never sees an activate and stays open.
+                entry.activate = event => {
+                    if (this.#open(source, true) && event?.type() === Clutter.EventType.KEY_PRESS)
+                        this.#levels[depth].menu.actor.navigate_focus(null, St.DirectionType.TAB_FORWARD, false);
+                };
+                // Motion rather than hover: after Escape the pointer may still rest on the item.
+                entry.connect('motion-event', () => {
+                    this.#open(source, true);
+                    return Clutter.EVENT_PROPAGATE;
+                });
+                entry.connect('key-press-event', (_a: unknown, event: Clutter.Event) => {
+                    if (event.get_key_symbol() !== Clutter.KEY_Right)
+                        return Clutter.EVENT_PROPAGATE;
+                    entry.activate(event);
+                    return Clutter.EVENT_STOP;
+                });
+                menu.addMenuItem(entry);
+            }
+        }
+    }
+
+    // Returns whether the submenu is open: an app may fill it only after aboutToShow.
+    #open(source: Source, user: boolean): boolean {
+        const {item, node, depth} = source;
+        if (this.#levels[depth]?.source === item)
+            return true;
+        this.#closeFrom(depth);
+        if (!this.#root.isOpen || !item.sensitive)
+            return false;
+        this.#path = [...this.#path.slice(0, depth), node.id];
+        if (user)
+            this.#handle.aboutToShow(node.id);
+        const menu = new PopupMenu.PopupMenu(item, 0, St.Side.LEFT);
+        menu.setSourceAlignment(0);
+        (menu as unknown as {_setParent: (m: PopupMenu.PopupMenuBase) => void})
+            ._setParent(depth === 0 ? this.#root : this.#levels[depth - 1].menu);
+        Main.uiGroup.add_child(menu.actor);
+        this.#fill(menu, node.children, depth + 1);
+        menu.open(false);
+        if (!menu.isOpen) {
+            menu.destroy();
+            return false;
+        }
+        const grab = Main.pushModal(menu.actor, {actionMode: Shell.ActionMode.POPUP});
+        // Line the first item up with the item the submenu hangs from.
+        menu.actor.translation_y = -(menu.box.get_theme_node().get_padding(St.Side.TOP) +
+            item.get_theme_node().get_padding(St.Side.TOP));
+        // Keep the item highlighted while its submenu holds the focus. The theme styles :focus.
+        item.add_style_pseudo_class('focus');
+        menu.actor.connect('captured-event', (_a: unknown, event: Clutter.Event) => this.#onEvent(depth, event));
+        // The menu closes itself too, for example when its item unmaps.
+        onOpenChanged(menu, open => {
+            if (!open)
+                this.#closeFrom(depth);
+        });
+        this.#levels.push({source: item, menu, grab});
+        return true;
+    }
+
+    #closeFrom(depth: number): void {
+        this.#path.length = Math.min(this.#path.length, depth);
+        this.#drop(depth);
+    }
+
+    // Destroys the open submenus from `depth` in, and keeps the path.
+    #drop(depth: number): void {
+        this.#cancelClose();
+        while (this.#levels.length > depth) {
+            const {source, menu, grab} = this.#levels.pop()!;
+            // Before popModal, which gives the focus back to the item and so restyles it.
+            source.remove_style_pseudo_class('focus');
+            Main.popModal(grab);
+            menu.destroy();
+        }
+    }
+
+    // Only the deepest open submenu gets events, because its grab is on top.
+    #onEvent(depth: number, event: Clutter.Event): boolean {
+        const level = this.#levels[depth];
+        const type = event.type();
+        if (type === Clutter.EventType.KEY_PRESS) {
+            const key = event.get_key_symbol();
+            const opensLeft = level.menu.actor.x < level.source.get_transformed_position()[0];
+            if (key === Clutter.KEY_Escape || key === (opensLeft ? Clutter.KEY_Right : Clutter.KEY_Left)) {
+                this.#closeFrom(depth);
+                level.source.grab_key_focus();
+                return Clutter.EVENT_STOP;
+            }
+            if ((key === Clutter.KEY_Down || key === Clutter.KEY_Up) && stage().get_key_focus() === level.menu.actor) {
+                level.menu.actor.navigate_focus(null,
+                    key === Clutter.KEY_Down ? St.DirectionType.TAB_FORWARD : St.DirectionType.TAB_BACKWARD, false);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        }
+        const target = stage().get_event_actor(event);
+        if (!target || level.menu.actor.contains(target)) {
+            this.#cancelClose();
+            return Clutter.EVENT_PROPAGATE;
+        }
+        const press = type === Clutter.EventType.BUTTON_PRESS || type === Clutter.EventType.TOUCH_BEGIN;
+        const enter = type === Clutter.EventType.ENTER &&
+            (event.get_flags() & Clutter.EventFlags.FLAG_GRAB_NOTIFY) === 0;
+        const move = enter || type === Clutter.EventType.MOTION;
+        if (!press && !move)
+            return Clutter.EVENT_PROPAGATE;
+        const to: Point = event.get_coords();
+        const from = this.#trail[0] ?? to;
+        this.#trail = [...this.#trail.slice(1 - TRAIL), to];
+        // The deepest menu under the pointer, among this submenu's ancestors.
+        const menus = [this.#root, ...this.#levels.slice(0, depth).map(l => l.menu)];
+        let under = menus.length - 1;
+        while (under >= 0 && !menus[under].actor.contains(target))
+            under--;
+        if (under < 0) {
+            if (press) {
+                this.#root.close(true);
+                return Clutter.EVENT_STOP;
+            }
+            if (!enter)
+                return Clutter.EVENT_PROPAGATE;
+            // Our grab hides the pointer from the panel's menu manager, so switch to a hovered panel menu here.
+            // Opening it makes the manager close this menu, and its submenus with it.
+            const button = panelButtonAt(target);
+            if (button && button.menu !== this.#root)
+                button.menu.open(false);
+            return Clutter.EVENT_PROPAGATE;
+        }
+        // Over the item a submenu hangs from, that submenu stays.
+        const keep = this.#levels[under].source.contains(target) ? under + 1 : under;
+        if (keep > depth) {
+            this.#cancelClose();
+        } else if (press) {
+            this.#closeToPointer(keep);
+            return Clutter.EVENT_STOP;
+        } else if (!aimsAt(from, to, this.#levels[under].menu.actor, this.#levels[under].source)) {
+            this.#closeToPointer(keep);
+        } else if (!this.#closeTimer) {
+            this.#scheduleClose(keep);
+        }
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    #scheduleClose(depth: number): void {
+        this.#cancelClose();
+        this.#closeTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, CLOSE_DELAY_MS, () => {
+            this.#closeTimer = 0;
+            this.#closeToPointer(depth);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    // popModal gives the focus back to the submenu's item, but the item under the pointer should have it,
+    // and open its own submenu if it has one.
+    #closeToPointer(depth: number): void {
+        this.#closeFrom(depth);
+        const menu = depth === 0 ? this.#root : this.#levels[depth - 1].menu;
+        const hovered = menu.box.get_children().find(child => child instanceof St.Widget && child.hover);
+        if (!hovered)
+            return;
+        const source = [...this.#sources.values()].find(s => s.item === hovered);
+        if (!source || !this.#open(source, true))
+            hovered.grab_key_focus();
+    }
+
+    #cancelClose(): void {
+        if (this.#closeTimer)
+            GLib.source_remove(this.#closeTimer);
+        this.#closeTimer = 0;
     }
 }
