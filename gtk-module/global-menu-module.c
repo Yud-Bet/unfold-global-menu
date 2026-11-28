@@ -51,14 +51,113 @@ typedef struct {
     GHashTable *items;   // id -> GtkMenuItem*, not owned
     GHashTable *watched; // GObject* we hold signal handlers and a weak ref on
     GPtrArray *shown;    // GtkMenu* we showed for AboutToShow, hidden on "closed"
+    gboolean read;       // a client has fetched the layout: something shows this menu
 } Export;
 
 static GDBusConnection *bus;
 static GDBusInterfaceInfo *iface_info;
 static GQuark export_quark; // on the menu bar and its toplevel: Export*
 static GQuark id_quark;     // on each item: its id
+static GList *exports;
+static gboolean registrar_up; // a global menu (our shell extension) is running
 
 static void schedule_layout(Export *e);
+
+// ---- Collapsing the in-window menu bar ------------------------------------
+//
+// Once a global menu shows it, the window's own menu bar asks for no space.
+// It stays mapped, so its items' accelerators keep working (GTK only fires a
+// menu item's accelerator while its menu bar is viewable). It comes back as
+// soon as the registrar goes away, e.g. when the shell extension is disabled.
+
+static void (*menubar_preferred_width)(GtkWidget *, gint *, gint *);
+static void (*menubar_preferred_height)(GtkWidget *, gint *, gint *);
+static void (*menubar_preferred_width_for_height)(GtkWidget *, gint, gint *, gint *);
+static void (*menubar_preferred_height_for_width)(GtkWidget *, gint, gint *, gint *);
+
+static gboolean collapsed(GtkWidget *menubar) {
+    Export *e = g_object_get_qdata(G_OBJECT(menubar), export_quark);
+    return e && e->menubar == menubar && e->read && registrar_up;
+}
+
+static void collapsed_width(GtkWidget *w, gint *min, gint *nat) {
+    if (collapsed(w))
+        *min = *nat = 0;
+    else
+        menubar_preferred_width(w, min, nat);
+}
+
+static void collapsed_height(GtkWidget *w, gint *min, gint *nat) {
+    if (collapsed(w))
+        *min = *nat = 0;
+    else
+        menubar_preferred_height(w, min, nat);
+}
+
+static void collapsed_width_for_height(GtkWidget *w, gint height, gint *min, gint *nat) {
+    if (collapsed(w))
+        *min = *nat = 0;
+    else
+        menubar_preferred_width_for_height(w, height, min, nat);
+}
+
+static void collapsed_height_for_width(GtkWidget *w, gint width, gint *min, gint *nat) {
+    if (collapsed(w))
+        *min = *nat = 0;
+    else
+        menubar_preferred_height_for_width(w, width, min, nat);
+}
+
+static void (*menubar_size_allocate)(GtkWidget *, GtkAllocation *);
+
+// Collapsed, the bar keeps its (1px) allocation to itself and its items go child-invisible,
+// so GTK neither squeezes them into it nor draws them.
+static void collapsed_allocate(GtkWidget *w, GtkAllocation *allocation) {
+    gboolean hide = collapsed(w);
+    GList *items = gtk_container_get_children(GTK_CONTAINER(w));
+    for (GList *l = items; l; l = l->next) {
+        if (gtk_widget_get_child_visible(l->data) == hide)
+            gtk_widget_set_child_visible(l->data, !hide);
+    }
+    g_list_free(items);
+    if (!hide) {
+        menubar_size_allocate(w, allocation);
+        return;
+    }
+    gtk_widget_set_allocation(w, allocation);
+    if (gtk_widget_get_has_window(w) && gtk_widget_get_realized(w))
+        gdk_window_move_resize(gtk_widget_get_window(w), allocation->x, allocation->y,
+            allocation->width, allocation->height);
+}
+
+static void hook_menubar_size(void) {
+    GtkWidgetClass *klass = g_type_class_ref(GTK_TYPE_MENU_BAR);
+    menubar_size_allocate = klass->size_allocate;
+    klass->size_allocate = collapsed_allocate;
+    menubar_preferred_width = klass->get_preferred_width;
+    menubar_preferred_height = klass->get_preferred_height;
+    menubar_preferred_width_for_height = klass->get_preferred_width_for_height;
+    menubar_preferred_height_for_width = klass->get_preferred_height_for_width;
+    klass->get_preferred_width = collapsed_width;
+    klass->get_preferred_height = collapsed_height;
+    klass->get_preferred_width_for_height = collapsed_width_for_height;
+    klass->get_preferred_height_for_width = collapsed_height_for_width;
+}
+
+static void resize_all(void) {
+    for (GList *l = exports; l; l = l->next)
+        gtk_widget_queue_resize(((Export *)l->data)->menubar);
+}
+
+static void registrar_appeared(GDBusConnection *c, const char *name, const char *owner, gpointer data) {
+    registrar_up = TRUE;
+    resize_all();
+}
+
+static void registrar_vanished(GDBusConnection *c, const char *name, gpointer data) {
+    registrar_up = FALSE;
+    resize_all();
+}
 
 // ---- Widget watching ------------------------------------------------------
 
@@ -279,6 +378,10 @@ static void method_call(GDBusConnection *connection, const char *sender, const c
         }
         g_dbus_method_invocation_return_value(invocation,
             g_variant_new("(u@(ia{sv}av))", e->revision, layout(e, widget, parent, depth)));
+        if (!e->read) {
+            e->read = TRUE;
+            gtk_widget_queue_resize(e->menubar);
+        }
     } else if (g_str_equal(method, "GetGroupProperties")) {
         GVariantIter *ids;
         int id;
@@ -355,6 +458,7 @@ static const GDBusInterfaceVTable VTABLE = {method_call, get_property, NULL, {0}
 // ---- Export lifecycle -----------------------------------------------------
 
 static void unexport(Export *e) {
+    exports = g_list_remove(exports, e);
     hide_shown(e);
     g_dbus_connection_unregister_object(bus, e->registration);
     if (e->layout_timeout)
@@ -401,6 +505,7 @@ static void export_menubar(GtkWidget *menubar) {
         g_free(e);
         return;
     }
+    exports = g_list_prepend(exports, e);
     g_object_set_qdata(G_OBJECT(menubar), export_quark, e);
     g_object_set_qdata(G_OBJECT(toplevel), export_quark, e);
     g_signal_connect_swapped(menubar, "destroy", G_CALLBACK(unexport), e);
@@ -431,8 +536,10 @@ G_MODULE_EXPORT void gtk_module_init(gint *argc, gchar ***argv) {
     g_dbus_node_info_unref(node);
     export_quark = g_quark_from_static_string("global-menu-export");
     id_quark = g_quark_from_static_string("global-menu-id");
-    g_type_class_ref(GTK_TYPE_MENU_BAR); // modules load before GtkWidget registers its signals
+    hook_menubar_size(); // also registers GtkWidget's signals, which modules load before
     g_signal_add_emission_hook(g_signal_lookup("map", GTK_TYPE_WIDGET), 0, on_map, NULL, NULL);
+    g_bus_watch_name_on_connection(bus, "com.canonical.AppMenu.Registrar", G_BUS_NAME_WATCHER_FLAGS_NONE,
+        registrar_appeared, registrar_vanished, NULL, NULL);
 }
 
 // Keep the module loaded: it owns emission hooks and exported objects.
