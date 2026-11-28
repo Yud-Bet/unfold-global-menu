@@ -125,6 +125,8 @@ export class MenuBar {
         if (entry.kind === 'label') {
             const button = new PanelMenu.Button(0.0, 'global-menu', entry.items.length === 0);
             button.add_child(new St.Label({text: entry.appName, style_class: 'global-menu-app', y_align: Clutter.ActorAlign.CENTER}));
+            if (entry.items.length > 0)
+                (button.menu as PopupMenu.PopupMenu).setSourceAlignment(0);
             for (const item of entry.items) {
                 const menuItem = new PopupMenu.PopupMenuItem(item.label);
                 menuItem.setSensitive(item.run !== null);
