@@ -236,6 +236,8 @@ function aimsAt(from: Point, to: Point, menu: Clutter.Actor, source: Clutter.Act
     return !sides.includes(1) || !sides.includes(-1);
 }
 
+const HIGHLIGHT = ['focus', 'selected'];
+
 type Submenu = Extract<MenuItem, {kind: 'submenu'}>;
 
 // A submenu item and the menu level it sits in: 0 for the panel menu.
@@ -362,8 +364,9 @@ class Cascade {
         // Line the first item up with the item the submenu hangs from.
         menu.actor.translation_y = -(menu.box.get_theme_node().get_padding(St.Side.TOP) +
             item.get_theme_node().get_padding(St.Side.TOP));
-        // Keep the item highlighted while its submenu holds the focus. The theme styles :focus.
-        item.add_style_pseudo_class('focus');
+        // Keep the item highlighted while its submenu holds the focus. GNOME 46 styles :focus, 47 and later :selected.
+        for (const pseudo of HIGHLIGHT)
+            item.add_style_pseudo_class(pseudo);
         const events = menu.actor.connect('captured-event', (_a: unknown, event: Clutter.Event) => this.#onEvent(depth, event));
         // The menu closes itself too, for example when its item unmaps.
         onOpenChanged(menu, open => {
@@ -385,7 +388,8 @@ class Cascade {
         while (this.#levels.length > depth) {
             const {source, menu, grab, events} = this.#levels.pop()!;
             // Before popModal, which gives the focus back to the item and so restyles it.
-            source.remove_style_pseudo_class('focus');
+            for (const pseudo of HIGHLIGHT)
+                source.remove_style_pseudo_class(pseudo);
             // popModal sends the menu a last crossing event, and the menu has left #levels.
             menu.actor.disconnect(events);
             Main.popModal(grab);
