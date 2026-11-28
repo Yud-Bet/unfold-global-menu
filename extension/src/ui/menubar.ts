@@ -140,7 +140,7 @@ export class MenuBar {
                 });
                 (button.menu as PopupMenu.PopupMenu).addMenuItem(menuItem);
             }
-            this.#shown.set(entry.key, {button, cascade: null, signature});
+            this.#track(entry.key, {button, cascade: null, signature});
             return button;
         }
         const {top, handle} = entry;
@@ -154,8 +154,19 @@ export class MenuBar {
         onOpenChanged(menu, open => (open ? handle.aboutToShow(top.id) : handle.closed(top.id)));
         const cascade = new Cascade(menu, handle);
         cascade.fill(top.children);
-        this.#shown.set(entry.key, {button, cascade, signature});
+        this.#track(entry.key, {button, cascade, signature});
         return button;
+    }
+
+    // The shell can destroy a button itself: at shutdown it tears down the panel without
+    // calling disable(), and focus then drops to none. Forget the button so render() never
+    // touches a disposed actor.
+    #track(key: string, shown: Shown): void {
+        this.#shown.set(key, shown);
+        shown.button.connect('destroy', () => {
+            if (this.#shown.get(key) === shown)
+                this.#shown.delete(key);
+        });
     }
 
     #log(state: BarState, entries: readonly Entry[]): void {
