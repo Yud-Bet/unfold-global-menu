@@ -496,14 +496,28 @@ static char *menu_path(GdkWindow *window) {
 }
 
 // Name our connection on the window, which Mutter exposes to the shell. On Wayland that goes
-// through gtk_shell1, as GtkApplicationWindow does, with our path as the menu bar path.
-static void advertise(GdkWindow *window, const char *path) {
+// through gtk_shell1, with our path as the menu bar path. gtk_shell1 sets all six properties at
+// once, so repeat what GtkApplication set for its windows, or the shell loses the window's app.
+static void advertise(GtkWidget *toplevel, GdkWindow *window, const char *path) {
     const char *name = g_dbus_connection_get_unique_name(bus);
-    if (GDK_IS_X11_WINDOW(window))
+    if (GDK_IS_X11_WINDOW(window)) {
         gdk_property_change(window, gdk_atom_intern_static_string("_GTK_UNIQUE_BUS_NAME"),
             gdk_atom_intern_static_string("UTF8_STRING"), 8, GDK_PROP_MODE_REPLACE, (const guchar *)name, strlen(name));
-    else
+        return;
+    }
+    GtkApplication *app = gtk_window_get_application(GTK_WINDOW(toplevel));
+    const char *app_path = app && g_application_get_dbus_connection(G_APPLICATION(app)) == bus
+        ? g_application_get_dbus_object_path(G_APPLICATION(app)) : NULL;
+    if (!app_path) {
         gdk_wayland_window_set_dbus_properties_libgtk_only(window, NULL, NULL, path, NULL, NULL, name);
+        return;
+    }
+    g_autofree char *app_menu = gtk_application_get_app_menu(app) ? g_strconcat(app_path, "/menus/appmenu", NULL) : NULL;
+    g_autofree char *window_path = GTK_IS_APPLICATION_WINDOW(toplevel)
+        ? g_strdup_printf("%s/window/%u", app_path, gtk_application_window_get_id(GTK_APPLICATION_WINDOW(toplevel)))
+        : NULL;
+    gdk_wayland_window_set_dbus_properties_libgtk_only(window, g_application_get_application_id(G_APPLICATION(app)),
+        app_menu, path, window_path, app_path, name);
 }
 
 static void export_menubar(GtkWidget *menubar) {
@@ -538,8 +552,7 @@ static void export_menubar(GtkWidget *menubar) {
     g_signal_connect_swapped(menubar, "destroy", G_CALLBACK(unexport), e);
     g_signal_connect_swapped(toplevel, "unrealize", G_CALLBACK(unexport), e);
 
-    // The same connection a GtkApplication would advertise, so overwriting is harmless.
-    advertise(window, e->path);
+    advertise(toplevel, window, e->path);
 }
 
 static gboolean on_map(GSignalInvocationHint *hint, guint n_params, const GValue *params, gpointer data) {
