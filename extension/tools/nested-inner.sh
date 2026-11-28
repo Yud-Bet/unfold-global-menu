@@ -7,6 +7,10 @@ kit="$XDG_DATA_HOME/gnome-shell/extensions/unfold-global-menu-testkit@local"
 mkdir -p "$kit" && cp "$here/testkit/metadata.json" "$here/testkit/extension.js" "$kit/"
 gsettings set org.gnome.shell disable-user-extensions false
 gsettings set org.gnome.shell enabled-extensions "${GM_EXTENSIONS:-['unfold-global-menu@yud-bet', 'unfold-global-menu-testkit@local']}"
+# Ubuntu's session mode, inherited from the host, adds Desktop Icons and Ubuntu Dock, which
+# both start Nautilus as a D-Bus service when the shell comes up. A test's own Nautilus launch
+# then hands its window to that half-started instance, which often never opens it.
+gsettings set org.gnome.shell disabled-extensions "['ding@rastersoft.com', 'ubuntu-dock@ubuntu.com']"
 gsettings set org.gnome.shell welcome-dialog-last-shown-version '999'
 # Lets a shell newer than metadata.json's shell-version load the extension, to test a port.
 gsettings set org.gnome.shell disable-extension-version-validation "${GM_ANY_VERSION:-false}"
