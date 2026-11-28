@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {formatDbusShortcut, formatGtkAccel, stripMnemonic} from '../src/labels.ts';
-import {parseXid} from '../src/xid.ts';
+import {parseXid, windowMenuPath} from '../src/xid.ts';
 
 test('stripMnemonic removes single underscores and unescapes doubled ones', () => {
     assert.equal(stripMnemonic('_File'), 'File');
@@ -33,6 +33,10 @@ test('parseXid reads the hex window id from X11 descriptions only', () => {
     assert.equal(parseXid('0x4a00003 (Chromium)'), 0x4a00003);
     assert.equal(parseXid('W12'), null);
     assert.equal(parseXid(null), null);
+});
+
+test('windowMenuPath is the uppercase-hex path strict snaps may serve dbusmenu on', () => {
+    assert.equal(windowMenuPath(0x480003e), '/com/canonical/menu/480003E');
 });
 
 test('keysym names of punctuation and Enter keys read as the key', () => {

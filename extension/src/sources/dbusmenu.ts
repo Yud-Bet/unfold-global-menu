@@ -6,6 +6,7 @@ import type {MenuHandle, MenuItem, MenuItemId, MenuSource, WindowInfo} from '../
 import {convertLayout, emptySubmenus, type DbusLayout} from '../dbusmenuconvert.ts';
 import {dbusCall} from './dbus.ts';
 import type {Registrar} from './registrar.ts';
+import {windowMenuPath} from '../xid.ts';
 
 const IFACE = 'com.canonical.dbusmenu';
 const PREFETCH_DEPTH = 3; // menu bar > submenu > nested submenu
@@ -119,7 +120,13 @@ export function dbusmenuSource(registrar: Registrar): MenuSource {
         async resolve(win: WindowInfo) {
             if (win.xid === null)
                 return null;
-            const loc = await registrar.lookup(win.xid);
+            const registered = await registrar.lookup(win.xid);
+            // Without a registration, a window that names its bus but exports no GMenu may
+            // serve dbusmenu at its own path (our GTK module, in apps that cannot register).
+            const gtk = win.gtk;
+            const loc = registered ?? (gtk && !gtk.menubarPath && !gtk.appMenuPath
+                ? {sender: gtk.busName, path: windowMenuPath(win.xid)}
+                : null);
             if (!loc)
                 return null;
             const menu = new DbusMenu(loc.sender, loc.path);
@@ -127,7 +134,8 @@ export function dbusmenuSource(registrar: Registrar): MenuSource {
                 await menu.fetch();
                 await menu.prefetch();
             } catch (e) {
-                console.error(`global-menu: dbusmenu GetLayout failed for ${win.appName}`, e);
+                if (registered) // an unregistered guess failing is the common case
+                    console.error(`global-menu: dbusmenu GetLayout failed for ${win.appName}`, e);
             }
             if (menu.items().length === 0) {
                 menu.destroy();

@@ -5,3 +5,9 @@ export function parseXid(description: string | null): number | null {
     const m = description?.match(/^0x([0-9a-f]+)/i);
     return m ? parseInt(m[1], 16) : null;
 }
+
+// Where a window's own dbusmenu lives when it cannot reach the AppMenu registrar (strict
+// snaps): Qt's path, and the only one their AppArmor lets the shell call (uppercase hex).
+export function windowMenuPath(xid: number): string {
+    return `/com/canonical/menu/${xid.toString(16).toUpperCase()}`;
+}
