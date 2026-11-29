@@ -158,6 +158,7 @@ Run these commands in `extension/`.
 | `sh tools/containers/verify.sh 25.10` | Runs the same checks headless in a Docker container with another Ubuntu release's GNOME Shell. The tag picks the release, from `24.10` (GNOME 47) to `26.10` (GNOME 51). Output goes to `verify-out/<tag>/`. |
 | `npm run check:dbusmenu` | Starts a fake dbusmenu app on a private bus and checks that the registrar and the dbusmenu source can read and click its menu. |
 | `npm run check:gresource` | Checks that the menus the extension reads from app resources match what the `gresource` command reads, for every program in `/usr/bin` and `/usr/libexec` and every `.gresource` file in `/usr/share`. Needs the `gresource` command. |
+| `npm run check:controller` | Runs the real menu controller through every order of focus changes, window closes, menu lookups, registrar updates and disable, and checks that the panel always shows the focused window's live, current menu. `npm run check:controller-mutants` checks that it catches broken variants. See `.claude/skills/verify-menu-controller/SKILL.md`. |
 
 npm runs the `install` script on every `npm install` and `npm ci` in `extension/`. Adding a dependency therefore also builds the extension and installs it to your real extensions folder.
 

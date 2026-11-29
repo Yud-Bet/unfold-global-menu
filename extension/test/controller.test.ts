@@ -181,6 +181,24 @@ test('invalidate re-resolves the shown window and only evicts a background one',
     assert.deepEqual(log, ['destroy B', 'resolve B', 'destroy A', 'resolve A']);
 });
 
+test('invalidate re-resolves the shown window while a panel menu holds focus', async () => {
+    const log: string[] = [];
+    const focus = fakeFocus(app('A', 1));
+    const states: string[] = [];
+    const controller = new Controller([namedSource(log)], focus.tracker, s => states.push(describe(s)));
+
+    controller.start();
+    await settle();
+    focus.focus({kind: 'shell'});
+    states.length = 0;
+    log.length = 0;
+
+    controller.invalidate(w => w.xid === 1);
+    await settle();
+    assert.deepEqual(log, ['destroy A', 'resolve A']);
+    assert.deepEqual(states, ['loading A', 'menu A']);
+});
+
 test('a menu change renders only while that menu is shown', async () => {
     const log: string[] = [];
     const handles = new Map<string, ReturnType<typeof fakeHandle>>();

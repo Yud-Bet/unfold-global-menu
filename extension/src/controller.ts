@@ -68,8 +68,24 @@ export class Controller {
     // Shell focus leaves the bar as is, so a click opening a menu does not tear it down.
     refresh(): void {
         const focus = this.#focus.focused();
-        if (focus.kind === 'shell')
+        if (focus.kind !== 'shell')
+            this.#show(focus);
+    }
+
+    // Drop cached menus of the matching windows; re-resolve the shown one if it matched.
+    // A panel menu's grab (shell focus) keeps the bar on its window, which needs its new menu all the same.
+    invalidate(match: (win: WindowInfo) => boolean): void {
+        for (const [id, {win}] of this.#menus) {
+            if (match(win))
+                this.#evict(id);
+        }
+        if (this.#state.kind === 'empty' || !match(this.#state.win))
             return;
+        const focus = this.#focus.focused();
+        this.#show(focus.kind === 'shell' ? {kind: 'app', win: this.#state.win} : focus);
+    }
+
+    #show(focus: Exclude<Focus, {kind: 'shell'}>): void {
         const generation = ++this.#generation;
         if (focus.kind === 'none') {
             this.#set({kind: 'empty'});
@@ -99,16 +115,6 @@ export class Controller {
             });
             this.#set({kind: 'menu', win, handle});
         });
-    }
-
-    // Drop cached menus of the matching windows; re-resolve the shown one if it matched.
-    invalidate(match: (win: WindowInfo) => boolean): void {
-        for (const [id, {win}] of this.#menus) {
-            if (match(win))
-                this.#evict(id);
-        }
-        if (this.#state.kind !== 'empty' && match(this.#state.win))
-            this.refresh();
     }
 
     stop(): void {
