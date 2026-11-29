@@ -104,13 +104,6 @@ def windows():
             focused: w === global.display.focus_window}))""")
 
 
-def focus(wm_class):
-    return ev(f"""(() => {{ const w = global.get_window_actors().map(a => a.meta_window)
-        .filter(w => w.get_window_type() === 0)
-        .find(w => (w.get_wm_class() ?? '').startsWith({json.dumps(wm_class)}));
-        if (!w) return false; w.activate(global.get_current_time()); return true; }})()""")
-
-
 def wait_for(pred, timeout=20, step=0.25):
     end = time.time() + timeout
     while time.time() < end:
@@ -169,15 +162,18 @@ def launch(argv, extra_env=None):
     PROCS.append(subprocess.Popen(argv, env=env, stdout=out, stderr=subprocess.STDOUT))
 
 
-def menu_for(wm_class, title):
-    if not wait_for(lambda: any((w["wmClass"] or "").startswith(wm_class) for w in windows()), timeout=45):
-        log(f"FAIL {title}: no window with class {wm_class}; windows={windows()}")
+def menu_for(wm_class, title, label):
+    """Wait for a just-launched window of `wm_class` to take focus as it maps, then for the
+    panel to show its menu, whose first button is `label`."""
+    # The focused window may be the app's dialog (Transmission's first-run notice), not one of windows().
+    if not wait_for(lambda: (ev("global.display.focus_window?.get_wm_class() ?? ''") or "").startswith(wm_class),
+                    timeout=45):
+        log(f"FAIL {title}: no focused window with class {wm_class}; windows={windows()}")
         return None
-    time.sleep(1.0)
-    focus(wm_class)
-    entries = wait_for(lambda: [e for e in dump() if e["items"] is not None] or None, timeout=15)
+    entries = wait_for(lambda: (lambda d: d if d and d[0]["label"].startswith(label)
+                                and any(e["items"] is not None for e in d) else None)(dump()), timeout=15)
     if not entries:
-        log(f"FAIL {title}: no menu rendered; panel={dump()}")
+        log(f"FAIL {title}: no {label} menu rendered; panel={dump()}")
         return None
     time.sleep(0.5)  # let lazily loaded submenus land
     return show_panel(title)
@@ -232,6 +228,10 @@ def wait_for_shell():
             return False
     if not wait_for(ready, timeout=30):
         raise SystemExit("nested shell never accepted Eval")
+    # A stage grab (the startup Overview, say) stops Mutter from focusing windows as they map.
+    if not wait_for(lambda: ev("global.stage.get_grab_actor() === null"), timeout=10):
+        raise SystemExit(f"the shell holds a stage grab ({ev('String(global.stage.get_grab_actor())')}), "
+                         "so new windows would not take focus")
 
 
 def window_count():
@@ -251,11 +251,13 @@ def check(title, path, observe):
 def explore():
     wait_for_shell()
     here = os.path.dirname(os.path.abspath(__file__))
-    results = {}
+    # Every check fails until it runs and passes, so a check skipped on the way fails too.
+    results = dict.fromkeys(["actions/Nautilus", "actions/Calculator", "actions/SystemMonitor",
+                             "gmenu/LibreOffice", "cache/Nautilus"], False)
 
     # actions route: GTK4 hamburger menu built from compiled .ui + exported actions
     launch(["nautilus", "--new-window"])
-    if menu_for("org.gnome.Nautilus", "Nautilus"):
+    if menu_for("org.gnome.Nautilus", "Nautilus", "Files"):
         before = window_count()
         results["actions/Nautilus"] = check("actions/Nautilus", ["Files", "New Window"],
                                             lambda: window_count() > before)
@@ -263,7 +265,7 @@ def explore():
 
     # actions route, stateful radio action: the ornament must move after activation
     launch(["gnome-calculator"])
-    if menu_for("org.gnome.Calculator", "Calculator"):
+    if menu_for("org.gnome.Calculator", "Calculator", "Calculator"):
         def advanced_on():
             for e in dump():
                 for i in e["items"] or []:
@@ -275,7 +277,7 @@ def explore():
 
     # actions route, menus in a standalone .gresource file the app loads at runtime, not in its binary
     launch(["gnome-system-monitor"])
-    if menu_for("org.gnome.SystemMonitor", "System Monitor"):
+    if menu_for("org.gnome.SystemMonitor", "System Monitor", "System Monitor"):
         before = window_count()
         results["actions/SystemMonitor"] = check("actions/SystemMonitor", ["System Monitor", "Search for Open Files"],
                                                  lambda: window_count() > before)
@@ -283,11 +285,11 @@ def explore():
     # gmenu route, render only: Transmission's menubar names win.* actions its window never
     # exports (org.gtk.Actions.List is empty), so every item must render insensitive.
     launch(["transmission-gtk"])
-    menu_for("com.transmissionbt.transmission", "Transmission")
+    menu_for("com.transmissionbt.transmission", "Transmission", "com.transmissionbt.transmission")
 
     # gmenu route with live actions: LibreOffice exports menubar and window actions
     launch(["libreoffice", "--norestore", "--nologo"])
-    if menu_for("libreoffice", "LibreOffice"):
+    if menu_for("libreoffice", "LibreOffice", "LibreOffice"):
         before = window_count()
         results["gmenu/LibreOffice"] = check("gmenu/LibreOffice", ["Help", "About LibreOffice"],
                                              lambda: window_count() > before)
@@ -301,11 +303,12 @@ def explore():
 
     log(f"SUMMARY {json.dumps(results)}")
     log(json.dumps(windows()))
+    return all(results.values())
 
 
 if __name__ == "__main__":
     try:
-        explore()
+        passed = explore()
     finally:
         for p in PROCS:
             p.terminate()
@@ -314,3 +317,4 @@ if __name__ == "__main__":
                 p.wait(5)
             except subprocess.TimeoutExpired:
                 p.kill()
+    sys.exit(0 if passed else 1)
