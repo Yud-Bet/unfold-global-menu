@@ -155,6 +155,10 @@ export function liveMenu(source: SourceName, roots: readonly Root[], groups: Act
         },
         settled: () => new Promise(resolve => {
             const start = GLib.get_monotonic_time();
+            // Nothing arrived yet: time the silence from here, as the caller may have waited for
+            // the app to answer, and its replies are only now on their way.
+            if (items.length === 0)
+                lastChange = start;
             settleId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SETTLE_POLL_MS, () => {
                 const now = GLib.get_monotonic_time();
                 const quietMs = (now - lastChange) / 1000;
@@ -186,16 +190,23 @@ export function liveMenu(source: SourceName, roots: readonly Root[], groups: Act
     };
 }
 
-// Subscribe to the export's first group and drop the subscription again, only to learn that the
-// app answers. A failure or timeout leaves the decision to the settle, as before.
-async function appAnswers(bus: Gio.DBusConnection, name: string, path: string): Promise<void> {
+// Whether the app answers that the export's top-level menu (group 0, menu 0) is empty; the
+// subscription is dropped again. The app answers from its main loop, which can stay busy after a
+// window took focus: Transmission's first-run dialog takes it before the main window shows. Asking
+// tells a busy app from an empty export, where the settle alone cannot.
+async function answersEmpty(bus: Gio.DBusConnection, name: string, path: string): Promise<boolean> {
     const group = new GLib.Variant('(au)', [[0]]);
+    let reply: GLib.Variant;
     try {
-        await dbusCall(bus, name, path, 'org.gtk.Menus', 'Start', group, '(a(uuaa{sv}))');
-        await dbusCall(bus, name, path, 'org.gtk.Menus', 'End', group, '()');
-    } catch {
-        // Not answering is what the settle's empty case handles.
+        reply = await dbusCall(bus, name, path, 'org.gtk.Menus', 'Start', group, '(a(uuaa{sv}))');
+    } catch (e) {
+        // No answer in time leaves it to the settle; any other error (no export at this path,
+        // the app gone) is an answer.
+        return !(e instanceof GLib.Error && e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.TIMED_OUT));
     }
+    dbusCall(bus, name, path, 'org.gtk.Menus', 'End', group, '()').catch(() => {});
+    const menus = reply.recursiveUnpack() as [[number, number, unknown[]][]];
+    return !menus[0].some(([g, m, items]) => g === 0 && m === 0 && items.length > 0);
 }
 
 export const gmenuSource: MenuSource = {
@@ -205,17 +216,18 @@ export const gmenuSource: MenuSource = {
         if (!gtk || (!gtk.menubarPath && !gtk.appMenuPath))
             return null;
         const bus = Gio.DBus.session;
-        // The app serves org.gtk.Menus from its main loop, which can stay busy after a window took
-        // focus: Transmission's first-run dialog takes it before the main window shows. Wait for
-        // the app to answer, so the settle below does not take a busy app for an empty menu.
-        if (!exporterPath(gtk))
-            await appAnswers(bus, gtk.busName, (gtk.menubarPath ?? gtk.appMenuPath)!);
+        const paths = [gtk.appMenuPath, gtk.menubarPath].filter((p): p is string => !!p);
+        const empty = exporterPath(gtk) ? null : Promise.all(paths.map(p => answersEmpty(bus, gtk.busName, p)));
         const roots: Root[] = [];
         if (gtk.appMenuPath)
             roots.push({label: win.appName, model: Gio.DBusMenuModel.get(bus, gtk.busName, gtk.appMenuPath)});
         if (gtk.menubarPath)
             roots.push({label: null, model: Gio.DBusMenuModel.get(bus, gtk.busName, gtk.menubarPath)});
         const menu = liveMenu('gmenu', roots, actionGroups(gtk), 'disable');
+        if ((await empty)?.every(Boolean)) {
+            menu.destroy();
+            return null;
+        }
         await menu.settled();
         // An exporter's menubar is a real GtkMenuBar, so empty only means the app has not
         // answered yet (DBeaver stalls while starting up). Keep it; items-changed fills it in.
