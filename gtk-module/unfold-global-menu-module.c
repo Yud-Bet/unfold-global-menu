@@ -44,7 +44,7 @@ static const char INTROSPECTION[] =
 
 // One exported menu bar. Item ids are stable per widget; 0 is the menu bar itself.
 typedef struct {
-    GtkWidget *menubar;
+    GtkWidget *menubar;  // NULL once the window lost its menu bar: the export stays, empty
     GtkWidget *toplevel;
     char *path;
     guint registration;
@@ -148,8 +148,11 @@ static void hook_menubar_size(void) {
 }
 
 static void resize_all(void) {
-    for (GList *l = exports; l; l = l->next)
-        gtk_widget_queue_resize(((Export *)l->data)->menubar);
+    for (GList *l = exports; l; l = l->next) {
+        Export *e = l->data;
+        if (e->menubar)
+            gtk_widget_queue_resize(e->menubar);
+    }
 }
 
 static void registrar_appeared(GDBusConnection *c, const char *name, const char *owner, gpointer data) {
@@ -375,6 +378,10 @@ static void method_call(GDBusConnection *connection, const char *sender, const c
         int parent, depth;
         g_variant_get(params, "(ii^a&s)", &parent, &depth, NULL);
         GtkWidget *widget = item_by_id(e, parent);
+        if (!widget && parent == 0) { // no menu bar: an empty root
+            g_dbus_method_invocation_return_value(invocation, g_variant_new("(u(ia{sv}av))", e->revision, 0, NULL, NULL));
+            return;
+        }
         if (!widget) {
             g_dbus_method_invocation_return_error(invocation, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS, "no item %d", parent);
             return;
@@ -460,12 +467,9 @@ static const GDBusInterfaceVTable VTABLE = {method_call, get_property, NULL, {0}
 
 // ---- Export lifecycle -----------------------------------------------------
 
-static void unexport(Export *e) {
-    exports = g_list_remove(exports, e);
+// Let go of the menu bar and every widget of it we showed, watched or numbered.
+static void release_menubar(Export *e) {
     hide_shown(e);
-    g_dbus_connection_unregister_object(bus, e->registration);
-    if (e->layout_timeout)
-        g_source_remove(e->layout_timeout);
     GHashTableIter iter;
     gpointer object;
     g_hash_table_iter_init(&iter, e->watched);
@@ -473,9 +477,22 @@ static void unexport(Export *e) {
         g_signal_handlers_disconnect_by_data(object, e);
         g_object_weak_unref(object, forget, e);
     }
-    g_object_set_qdata(G_OBJECT(e->menubar), export_quark, NULL);
+    g_hash_table_remove_all(e->watched);
+    g_hash_table_remove_all(e->items);
+    if (e->menubar) {
+        g_object_set_qdata(G_OBJECT(e->menubar), export_quark, NULL);
+        g_signal_handlers_disconnect_by_data(e->menubar, e);
+        e->menubar = NULL;
+    }
+}
+
+static void unexport(Export *e) {
+    exports = g_list_remove(exports, e);
+    release_menubar(e);
+    g_dbus_connection_unregister_object(bus, e->registration);
+    if (e->layout_timeout)
+        g_source_remove(e->layout_timeout);
     g_object_set_qdata(G_OBJECT(e->toplevel), export_quark, NULL);
-    g_signal_handlers_disconnect_by_data(e->menubar, e);
     g_signal_handlers_disconnect_by_data(e->toplevel, e);
     g_hash_table_destroy(e->items);
     g_hash_table_destroy(e->watched);
@@ -520,16 +537,41 @@ static void advertise(GtkWidget *toplevel, GdkWindow *window, const char *path) 
         app_menu, path, window_path, app_path, name);
 }
 
+// The menu bar went while its window stays. The window keeps naming our path (GTK sends a Wayland
+// surface's D-Bus properties only once), so keep answering there, empty, until a menu bar maps again.
+static void detach(Export *e) {
+    if (!gtk_widget_get_realized(e->toplevel) || gtk_widget_in_destruction(e->toplevel)) {
+        unexport(e);
+        return;
+    }
+    release_menubar(e);
+    e->read = FALSE; // a new menu bar shows in the window until the shell reads it, as on first export
+    schedule_layout(e);
+}
+
+static void attach(Export *e, GtkWidget *menubar) {
+    e->menubar = menubar;
+    g_object_set_qdata(G_OBJECT(menubar), export_quark, e);
+    g_signal_connect_swapped(menubar, "destroy", G_CALLBACK(detach), e);
+}
+
 static void export_menubar(GtkWidget *menubar) {
     GtkWidget *toplevel = gtk_widget_get_toplevel(menubar);
     GdkWindow *window = gtk_widget_get_window(toplevel);
-    if (!bus || !GTK_IS_WINDOW(toplevel) || !window || g_object_get_qdata(G_OBJECT(toplevel), export_quark))
+    if (!bus || !GTK_IS_WINDOW(toplevel) || !window)
         return;
+    Export *existing = g_object_get_qdata(G_OBJECT(toplevel), export_quark);
+    if (existing) {
+        if (!existing->menubar) {
+            attach(existing, menubar);
+            schedule_layout(existing);
+        }
+        return;
+    }
     g_autofree char *path = menu_path(window);
     if (!path)
         return;
     Export *e = g_new0(Export, 1);
-    e->menubar = menubar;
     e->toplevel = toplevel;
     e->path = g_steal_pointer(&path);
     e->items = g_hash_table_new(NULL, NULL);
@@ -547,9 +589,8 @@ static void export_menubar(GtkWidget *menubar) {
         return;
     }
     exports = g_list_prepend(exports, e);
-    g_object_set_qdata(G_OBJECT(menubar), export_quark, e);
+    attach(e, menubar);
     g_object_set_qdata(G_OBJECT(toplevel), export_quark, e);
-    g_signal_connect_swapped(menubar, "destroy", G_CALLBACK(unexport), e);
     g_signal_connect_swapped(toplevel, "unrealize", G_CALLBACK(unexport), e);
 
     advertise(toplevel, window, e->path);
