@@ -164,13 +164,16 @@ def launch(argv, extra_env=None):
 
 def menu_for(wm_class, title, label):
     """Wait for a just-launched window of `wm_class` to take focus as it maps, then for the
-    panel to show its menu, whose first button is `label`."""
-    # The focused window may be the app's dialog (Transmission's first-run notice), not one of windows().
-    if not wait_for(lambda: (ev("global.display.focus_window?.get_wm_class() ?? ''") or "").startswith(wm_class),
-                    timeout=45):
+    panel to show its menu, which has a button `label`."""
+    # The focus may be on the app's dialog (Transmission's first-run notice), whose class differs:
+    # match the window it belongs to, as the extension does.
+    root_class = """(() => { let w = global.display.focus_window;
+        while (w?.get_transient_for()) w = w.get_transient_for();
+        return w?.get_wm_class() ?? ''; })()"""
+    if not wait_for(lambda: (ev(root_class) or "").startswith(wm_class), timeout=45):
         log(f"FAIL {title}: no focused window with class {wm_class}; windows={windows()}")
         return None
-    entries = wait_for(lambda: (lambda d: d if d and d[0]["label"].startswith(label)
+    entries = wait_for(lambda: (lambda d: d if any(e["label"] == label for e in d)
                                 and any(e["items"] is not None for e in d) else None)(dump()), timeout=15)
     if not entries:
         log(f"FAIL {title}: no {label} menu rendered; panel={dump()}")
@@ -285,7 +288,7 @@ def explore():
     # gmenu route, render only: Transmission's menubar names win.* actions its window never
     # exports (org.gtk.Actions.List is empty), so every item must render insensitive.
     launch(["transmission-gtk"])
-    menu_for("com.transmissionbt.transmission", "Transmission", "com.transmissionbt.transmission")
+    menu_for("com.transmissionbt.transmission", "Transmission", "Torrent")
 
     # gmenu route with live actions: LibreOffice exports menubar and window actions
     launch(["libreoffice", "--norestore", "--nologo"])

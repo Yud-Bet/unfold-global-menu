@@ -5,6 +5,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import type {MenuHandle, MenuItem, MenuItemId, MenuSource, SourceName, Toggle, WindowInfo} from '../model.ts';
 import {convertMenu, menubarTopLevel, type ActionsView, type Binding, type MenuModelView, type MissingAction} from '../gmenuconvert.ts';
+import {dbusCall} from './dbus.ts';
 
 type Gtk = NonNullable<WindowInfo['gtk']>;
 
@@ -185,6 +186,18 @@ export function liveMenu(source: SourceName, roots: readonly Root[], groups: Act
     };
 }
 
+// Subscribe to the export's first group and drop the subscription again, only to learn that the
+// app answers. A failure or timeout leaves the decision to the settle, as before.
+async function appAnswers(bus: Gio.DBusConnection, name: string, path: string): Promise<void> {
+    const group = new GLib.Variant('(au)', [[0]]);
+    try {
+        await dbusCall(bus, name, path, 'org.gtk.Menus', 'Start', group, '(a(uuaa{sv}))');
+        await dbusCall(bus, name, path, 'org.gtk.Menus', 'End', group, '()');
+    } catch {
+        // Not answering is what the settle's empty case handles.
+    }
+}
+
 export const gmenuSource: MenuSource = {
     name: 'gmenu',
     async resolve(win) {
@@ -192,6 +205,11 @@ export const gmenuSource: MenuSource = {
         if (!gtk || (!gtk.menubarPath && !gtk.appMenuPath))
             return null;
         const bus = Gio.DBus.session;
+        // The app serves org.gtk.Menus from its main loop, which can stay busy after a window took
+        // focus: Transmission's first-run dialog takes it before the main window shows. Wait for
+        // the app to answer, so the settle below does not take a busy app for an empty menu.
+        if (!exporterPath(gtk))
+            await appAnswers(bus, gtk.busName, (gtk.menubarPath ?? gtk.appMenuPath)!);
         const roots: Root[] = [];
         if (gtk.appMenuPath)
             roots.push({label: win.appName, model: Gio.DBusMenuModel.get(bus, gtk.busName, gtk.appMenuPath)});
