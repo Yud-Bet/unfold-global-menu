@@ -66,7 +66,7 @@ If you find a new break and the user decides to accept it for now, gate it in `W
 
 ## Coverage and sync
 
-Last confirmed that the check describes the code at commit **fb8bb67e5a75d1e1e7c3d61df8c673254d7e54ac**.
+Last confirmed that the check describes the code at commit **eb9c21ffe03c2f468a1bf336e629061c4804298a**.
 
 | Code | How the check covers it |
 | --- | --- |
@@ -78,7 +78,7 @@ Last confirmed that the check describes the code at commit **fb8bb67e5a75d1e1e7c
 To see whether a change needs another look:
 
 ```bash
-git diff fb8bb67e5a75d1e1e7c3d61df8c673254d7e54ac -- extension/src/controller.ts extension/src/extension.ts extension/src/model.ts
+git diff eb9c21ffe03c2f468a1bf336e629061c4804298a -- extension/src/controller.ts extension/src/extension.ts extension/src/model.ts
 ```
 
 - **Only `controller.ts` changed.** Run the check and the mutants. The check follows the code by itself. Update a mutant if its text moved.
