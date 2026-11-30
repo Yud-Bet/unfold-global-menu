@@ -9,17 +9,18 @@ description: Exhaustively check that the panel always shows the focused window's
 
 ## What is checked
 
-`extension/tools/controller-check.ts` runs the **real** `Controller` (imported from `src/controller.ts`, not a copy) against a model of GNOME. It explores breadth-first every state reachable from two app windows A and B plus the desktop, and two menu sources tried in order (dbusmenu, then gmenu). The events can come in any order:
+`extension/tools/controller-check.ts` runs the **real** `Controller` (imported from `src/controller.ts`, not a copy) against a model of GNOME. It explores breadth-first every state reachable from two app windows A and B plus the desktop, and two menu sources tried in order (gmenu, then actions; dbusmenu, tried first in the extension, adds no outcome the first source here lacks). The events can come in any order:
 
 - the focus moves to A, B or the desktop
 - a panel menu grabs focus, so `focus_window` becomes null
 - A or B closes
-- any running lookup finishes with a menu, with nothing, or by throwing
+- any running lookup finishes with a menu, with nothing, or by throwing; a gmenu lookup can also finish with an empty menu, which `resolveFirst` holds while the next source runs
+- an empty menu fills (LibreOffice fills its menu bar after the window maps)
 - the registrar reports a new menu for A or B, which calls `controller.invalidate`
 - the shown window sets `_GTK_UNIQUE_BUS_NAME`
 - the extension is disabled (`controller.stop`), and lookups still running finish afterwards
 
-Stale lookups of the same kind are merged in the state fingerprint: one can only end with its own result destroyed. With that merge the state space is finite, so the run reaches **every reachable state** (about 33,000, 12 s), not a depth bound. The first output line says `every reachable state` when that is true.
+Stale lookups of the same kind are merged in the state fingerprint: one can only end with its own result, and any empty menu it carries, destroyed. With that merge the state space is finite, so the run reaches **every reachable state** (about 49,000, 20 s), not a depth bound. The first output line says `every reachable state` when that is true.
 
 After every event, once microtasks have drained, these must hold:
 
@@ -29,9 +30,10 @@ After every event, once microtasks have drained, these must hold:
 | P2 no closed window | The bar never shows a window that has closed. | The panel shows a dead app; clicks go nowhere. |
 | P3 shown menu is live | A shown menu's handle is not destroyed. | The menu freezes and ignores app updates. |
 | P4 destroyed once | No handle is destroyed twice. | Double `signal_unsubscribe` and similar teardown errors. |
-| P5 no leak | A closed window holds no live handle, each window holds at most one, and none survive disable. | D-Bus subscriptions leak for the life of the shell. |
+| P5 no leak | A closed window holds no live handle, each window holds at most one, and none survive disable. An empty menu a running lookup chain holds is exempt: the chain destroys it when it ends. | D-Bus subscriptions leak for the life of the shell. |
 | P6 registrar update shows | A shown menu was looked up after its window's last registrar update. | An app re-registers its menu and the panel keeps the old one. |
 | P7 loading ends | The bar is never "loading" with no lookup running for that window. | The panel stays on the app name forever. |
+| P9 filled menu shows | The bar never says "no menu" for a window whose empty menu has filled. | The app's menu stays hidden until the user refocuses the window. |
 | P8 no wasted lookups | No source is asked about a window the bar has already moved away from. | Extra D-Bus round-trips on every fast focus change. |
 
 ## Run it
@@ -50,7 +52,7 @@ To show that the check still fails on broken code, run this after any change to 
 npm run check:controller-mutants
 ```
 
-It writes 11 broken copies of `controller.ts` (a removed `isCurrent()` guard, a missing `destroy`, the F1 fix undone, and so on) and requires the check to report the named property for each. `MISSED` means the check lost its teeth. `its text is no longer in src/controller.ts` means a mutant's `find` text no longer matches the code; rewrite that mutant against the new code so it breaks the same guard.
+It writes 14 broken copies of `controller.ts` (a removed `isCurrent()` guard, a missing `destroy`, the F1 fix undone, and so on) and requires the check to report the named property for each. `MISSED` means the check lost its teeth. `its text is no longer in src/controller.ts` means a mutant's `find` text no longer matches the code; rewrite that mutant against the new code so it breaks the same guard.
 
 ## Fixed finding F1: registrar update during a panel-menu grab
 
@@ -70,7 +72,7 @@ Last confirmed that the check describes the code at commit **eb9c21ffe03c2f468a1
 
 | Code | How the check covers it |
 | --- | --- |
-| `extension/src/controller.ts`: `resolveFirst`, `Controller.start`, `refresh`, `invalidate`, `#show`, `stop`, `#evict`, `#set` | Run as is, imported. |
+| `extension/src/controller.ts`: `resolveFirst`, `Controller.start`, `refresh`, `invalidate`, `#show`, `#adopt`, `#dropEmpty`, `stop`, `#evict`, `#set` | Run as is, imported. |
 | `extension/src/extension.ts`: `focusTracker()` (the `shell` rule, `show()`, `track()`, the two `unmanaged` handlers and their connect order, the `notify::focus-window` filter, the bus-name notify, both disconnect functions) | **Modeled** by hand in `World` (`#tracker`, `#show`, `#notifyFocus`, the `close` and `busname` cases). |
 | `extension/src/extension.ts`: `enable()` source order and `registrar.onChanged(xid => controller.invalidate(win => win.xid === xid))` | Modeled: `SOURCE_NAMES` and the `registrar` case. |
 | `extension/src/model.ts`: `MenuSource`, `MenuHandle`, `BarState`, `WindowInfo` | Types the harness builds on. |
@@ -93,7 +95,7 @@ Replay the printed steps against the code before you trust them:
 
 - Walk them through `refresh()` / `invalidate()` / `resolveFirst()` and `focusTracker()`. If the real `focusTracker()` could never produce that order (for example, it filters a notify that the model lets through), the **model** is wrong. Fix `World`, not the property.
 - If the order is possible and the code really ends in the reported state, it is a **real bug**. Report it with the steps. Do not weaken a property, or remove an event, to get a pass.
-- Harness pitfalls seen while building the check: a lookup started in the same step as a registrar update counts as fresh (it begins after the invalidate), and a later source's lookup inherits the generation of the chain it continues. The harness cannot see `Controller.#generation`, so `World` infers each bump from the states the Controller renders: `loading`, `empty`, or a menu it already held mean a bump, and `none` or a menu created in this step mean a lookup completed. If a change makes the Controller bump the generation without rendering such a state, or render one without bumping, update that rule in the `World` constructor. Freshness and generation bookkeeping bugs show up as P6 or P8 on traces that look correct when read through the code.
+- Harness pitfalls seen while building the check: a lookup started in the same step as a registrar update counts as fresh (it begins after the invalidate), and a later source's lookup inherits the generation of the chain it continues. The harness cannot see `Controller.#generation`, so `World` infers each bump from the states the Controller renders: `loading`, `empty`, or a menu it already held mean a bump, and `none`, a menu created in this step, or a menu that filled in this step mean a lookup completed or an empty menu filled. If a change makes the Controller bump the generation without rendering such a state, or render one without bumping, update that rule in the `World` constructor. Freshness and generation bookkeeping bugs show up as P6 or P8 on traces that look correct when read through the code.
 
 ## Not covered
 

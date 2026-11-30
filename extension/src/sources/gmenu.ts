@@ -224,17 +224,12 @@ export const gmenuSource: MenuSource = {
         if (gtk.menubarPath)
             roots.push({label: null, model: Gio.DBusMenuModel.get(bus, gtk.busName, gtk.menubarPath)});
         const menu = liveMenu('gmenu', roots, actionGroups(gtk), 'disable');
-        if ((await empty)?.every(Boolean)) {
-            menu.destroy();
-            return null;
-        }
-        await menu.settled();
-        // An exporter's menubar is a real GtkMenuBar, so empty only means the app has not
-        // answered yet (DBeaver stalls while starting up). Keep it; items-changed fills it in.
-        if (menu.items().length === 0 && !exporterPath(gtk)) {
-            menu.destroy();
-            return null;
-        }
+        // An empty export is returned as is, and at once when the app says so: it may fill later
+        // (LibreOffice fills its menu bar after the window maps; DBeaver's exporter stalls while
+        // starting up), and the next source still gets its turn (GtkApplication exports an empty
+        // menu bar for apps whose menus are in their actions).
+        if (!(await empty)?.every(Boolean))
+            await menu.settled();
         return menu;
     },
 };

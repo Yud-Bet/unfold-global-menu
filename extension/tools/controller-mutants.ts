@@ -27,10 +27,11 @@ const MUTANTS: ReadonlyArray<{name: string; find: string; replace: string; expec
         name: 'resolveFirst keeps trying sources after focus moved on',
         find: `        if (!isCurrent()) {
             handle?.destroy();
+            empty?.destroy();
             return null;
         }
-        if (handle)`,
-        replace: `        if (handle)`,
+`,
+        replace: ``,
         expect: 'P8 no wasted lookups',
     },
     {
@@ -99,6 +100,26 @@ const MUTANTS: ReadonlyArray<{name: string; find: string; replace: string; expec
         replace: `        if (this.#state.kind !== 'menu' || !match(this.#state.win))
             return;`,
         expect: 'P6 registrar update shows',
+    },
+    {
+        name: 'an empty menu that fills is never shown',
+        find: `                if (this.#empty === handle && handle.items().length > 0) {`,
+        replace: `                if (false) {`,
+        expect: 'P9 filled menu shows',
+    },
+    {
+        name: 'an empty menu is kept when the bar moves to another window',
+        find: `        const generation = ++this.#generation;
+        this.#dropEmpty();`,
+        replace: `        const generation = ++this.#generation;`,
+        expect: 'P5 no leak',
+    },
+    {
+        name: 'resolveFirst keeps the empty menu it held once a later source has one',
+        find: `        if (handle && handle.items().length > 0) {
+            empty?.destroy();`,
+        replace: `        if (handle && handle.items().length > 0) {`,
+        expect: 'P5 no leak',
     },
 ];
 

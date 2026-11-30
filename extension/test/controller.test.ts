@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import type {BarState, MenuHandle, MenuSource, SourceName, WindowId, WindowInfo} from '../src/model.ts';
+import type {BarState, MenuHandle, MenuItem, MenuItemId, MenuSource, SourceName, WindowId, WindowInfo} from '../src/model.ts';
 import {Controller, type Focus, type FocusTracker, resolveFirst} from '../src/controller.ts';
 
 const idOf = (appName: string) => [...appName].reduce((n, c) => n * 31 + c.charCodeAt(0), 0) as WindowId;
@@ -29,12 +29,22 @@ function fakeFocus(initial: Focus) {
     };
 }
 
-function fakeHandle(source: SourceName, log: string[], name: string = source): MenuHandle & {change: () => void} {
+const ITEM: MenuItem = {kind: 'action', id: 'quit' as MenuItemId, label: 'Quit', enabled: true, toggle: null, accel: null};
+
+// A handle with one item, or none when `empty`; `fill` gives an empty one its item.
+function fakeHandle(source: SourceName, log: string[], name: string = source, empty = false):
+    MenuHandle & {change: () => void; fill: () => void} {
     const listeners: Array<() => void> = [];
+    let items: MenuItem[] = empty ? [] : [ITEM];
+    const change = () => listeners.forEach(l => l());
     return {
-        source, items: () => [], activate: () => {}, aboutToShow: () => {}, closed: () => {}, onChanged: l => listeners.push(l),
+        source, items: () => items, activate: () => {}, aboutToShow: () => {}, closed: () => {}, onChanged: l => listeners.push(l),
         destroy: () => log.push(`destroy ${name}`),
-        change: () => listeners.forEach(l => l()),
+        change,
+        fill: () => {
+            items = [ITEM];
+            change();
+        },
     };
 }
 
@@ -232,4 +242,69 @@ test('stop destroys every cached menu', async () => {
     controller.stop();
     assert.deepEqual(log.filter(l => l.startsWith('destroy')).sort(), ['destroy A', 'destroy B']);
     assert.equal(controller.state.kind, 'empty');
+});
+
+test('resolveFirst prefers a later handle with items over an empty one, and falls back to it', async () => {
+    const log: string[] = [];
+    const picked = await resolveFirst([
+        source('gmenu', async () => fakeHandle('gmenu', log, 'empty', true)),
+        source('actions', async () => fakeHandle('actions', log)),
+    ], win('A'), () => true);
+    assert.equal(picked?.source, 'actions');
+    assert.deepEqual(log, ['destroy empty']);
+
+    const fallback = await resolveFirst([
+        source('gmenu', async () => fakeHandle('gmenu', log, 'first', true)),
+        source('actions', async () => fakeHandle('actions', log, 'second', true)),
+    ], win('A'), () => true);
+    assert.equal(fallback?.source, 'gmenu');
+    assert.deepEqual(log, ['destroy empty', 'destroy second']);
+});
+
+test('an empty menu shows none, then the menu once it fills', async () => {
+    const log: string[] = [];
+    const handle = fakeHandle('gmenu', log, 'A', true);
+    const focus = fakeFocus(app('A'));
+    const states: string[] = [];
+    const controller = new Controller([source('gmenu', async () => handle)], focus.tracker, s => states.push(describe(s)));
+
+    controller.start();
+    await settle();
+    assert.deepEqual(states, ['loading A', 'none A']);
+    handle.fill();
+    assert.deepEqual(states, ['loading A', 'none A', 'menu A']);
+
+    // Filled, it is cached like any other menu.
+    focus.focus(app('B'));
+    await settle();
+    focus.focus(app('A'));
+    assert.equal(describe(controller.state), 'menu A');
+    assert.deepEqual(log, []);
+});
+
+test('an empty menu is dropped when focus moves on, and its late fill changes nothing', async () => {
+    const log: string[] = [];
+    const handles: Array<ReturnType<typeof fakeHandle>> = [];
+    const focus = fakeFocus(app('A'));
+    const states: string[] = [];
+    const controller = new Controller([source('gmenu', async w => {
+        const handle = fakeHandle('gmenu', log, w.appName, w.appName === 'A');
+        handles.push(handle);
+        return handle;
+    })], focus.tracker, s => states.push(describe(s)));
+
+    controller.start();
+    await settle();
+    focus.focus(app('B'));
+    assert.deepEqual(log, ['destroy A']);
+    await settle();
+    handles[0].fill();
+    assert.deepEqual(states, ['loading A', 'none A', 'loading B', 'menu B']);
+
+    focus.focus(app('A'));
+    await settle();
+    assert.equal(handles.length, 3); // resolved again: an empty menu is not cached
+
+    controller.stop();
+    assert.deepEqual(log.sort(), ['destroy A', 'destroy A', 'destroy B']);
 });

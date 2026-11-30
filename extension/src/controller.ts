@@ -15,13 +15,15 @@ export interface FocusTracker {
     readonly onClosed: (listener: (id: WindowId) => void) => () => void;
 }
 
-// First non-null handle from the sources, tried in order. Stops early, destroying
-// what it got, once `isCurrent` says the caller no longer wants the result.
+// First handle with items from the sources, tried in order; failing that, the first empty
+// one, which may still fill (LibreOffice fills its menu bar after the window maps). Stops
+// early, destroying what it got, once `isCurrent` says the caller no longer wants the result.
 export async function resolveFirst(
     sources: readonly MenuSource[],
     win: WindowInfo,
     isCurrent: () => boolean,
 ): Promise<MenuHandle | null> {
+    let empty: MenuHandle | null = null;
     for (const source of sources) {
         let handle: MenuHandle | null = null;
         try {
@@ -31,12 +33,19 @@ export async function resolveFirst(
         }
         if (!isCurrent()) {
             handle?.destroy();
+            empty?.destroy();
             return null;
         }
-        if (handle)
+        if (handle && handle.items().length > 0) {
+            empty?.destroy();
             return handle;
+        }
+        if (empty)
+            handle?.destroy();
+        else
+            empty = handle;
     }
-    return null;
+    return empty;
 }
 
 export class Controller {
@@ -45,6 +54,8 @@ export class Controller {
     #disconnect: Array<() => void> = [];
     // Resolved menus by window, kept while the window is open so refocusing it is instant.
     readonly #menus = new Map<WindowId, {readonly win: WindowInfo; readonly handle: MenuHandle}>();
+    // The shown window's menu while it is still empty: not cached, dropped when the bar moves on.
+    #empty: MenuHandle | null = null;
     readonly #sources: readonly MenuSource[];
     readonly #focus: FocusTracker;
     readonly #render: (state: BarState) => void;
@@ -87,6 +98,7 @@ export class Controller {
 
     #show(focus: Exclude<Focus, {kind: 'shell'}>): void {
         const generation = ++this.#generation;
+        this.#dropEmpty();
         if (focus.kind === 'none') {
             this.#set({kind: 'empty'});
             return;
@@ -108,17 +120,38 @@ export class Controller {
                 this.#set({kind: 'none', win});
                 return;
             }
-            this.#menus.set(win.id, {win, handle});
+            if (handle.items().length > 0) {
+                this.#adopt(win, handle);
+                return;
+            }
+            this.#empty = handle;
             handle.onChanged(() => {
-                if (this.#state.kind === 'menu' && this.#state.handle === handle)
-                    this.#render(this.#state);
+                if (this.#empty === handle && handle.items().length > 0) {
+                    this.#empty = null;
+                    this.#adopt(win, handle);
+                }
             });
-            this.#set({kind: 'menu', win, handle});
+            this.#set({kind: 'none', win});
         });
+    }
+
+    #adopt(win: WindowInfo, handle: MenuHandle): void {
+        this.#menus.set(win.id, {win, handle});
+        handle.onChanged(() => {
+            if (this.#state.kind === 'menu' && this.#state.handle === handle)
+                this.#render(this.#state);
+        });
+        this.#set({kind: 'menu', win, handle});
+    }
+
+    #dropEmpty(): void {
+        this.#empty?.destroy();
+        this.#empty = null;
     }
 
     stop(): void {
         this.#generation++;
+        this.#dropEmpty();
         for (const disconnect of this.#disconnect)
             disconnect();
         this.#disconnect = [];

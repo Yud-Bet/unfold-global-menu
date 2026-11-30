@@ -1,14 +1,14 @@
 // Exhaustive check of the real Controller (src/controller.ts) against every order of
 // events up to a bound: focus changes, a panel menu's grab, window closes, menu lookups
-// finishing (with a menu, with nothing, or throwing) in any order, registrar updates,
-// bus-name updates, and disable. Breadth-first, so each violation prints its shortest path.
+// finishing (with a menu, an empty menu, nothing, or throwing) in any order, an empty menu
+// filling, registrar updates, bus-name updates, and disable. Breadth-first, so each violation prints its shortest path.
 //
 // The Controller is the real code. The focus tracker is a model of focusTracker() in
 // src/extension.ts (which imports gi:// and cannot run under node); keep the two in step.
 //
 // Usage: node tools/controller-check.ts [--depth N]
 
-import type {BarState, MenuHandle, MenuItemId, MenuSource, SourceName, WindowId, WindowInfo} from '../src/model.ts';
+import type {BarState, MenuHandle, MenuItem, MenuItemId, MenuSource, SourceName, WindowId, WindowInfo} from '../src/model.ts';
 import type {Controller as ControllerType, Focus, FocusTracker} from '../src/controller.ts';
 
 // tools/controller-mutants.ts points this at a broken copy to show the check can fail.
@@ -20,16 +20,25 @@ const WINDOWS: readonly Win[] = ['A', 'B'];
 // What global.display.focus_window points at: an app window, a non-app window
 // (the desktop or the dock), or nothing (on X11, a panel menu's modal grab).
 type FocusWindow = Win | 'desktop' | null;
-type Outcome = 'menu' | 'nothing' | 'throws';
-// Sources tried in order, as in extension.ts. Two are enough to reach resolveFirst's
-// "stop between sources" branch.
-const SOURCE_NAMES: readonly SourceName[] = ['dbusmenu', 'gmenu'];
+// 'empty': a menu with no items yet, which may fill later (LibreOffice's menu bar).
+type Outcome = 'menu' | 'empty' | 'nothing' | 'throws';
+const ITEM: MenuItem = {kind: 'action', id: 'quit' as MenuItemId, label: 'Quit', enabled: true, toggle: null, accel: null};
+// Sources tried in order, as the last two of extension.ts's three. Two are enough to reach
+// resolveFirst's "stop between sources" branch, and its "a later source beats an empty menu"
+// one: only gmenu returns an empty menu. dbusmenu, tried first, can only add a source that
+// returns nothing or a menu, which the first source here already does.
+const SOURCE_NAMES: readonly SourceName[] = ['gmenu', 'actions'];
+const OUTCOMES: Record<number, readonly Outcome[]> = {
+    0: ['menu', 'empty', 'nothing', 'throws'],
+    1: ['menu', 'nothing', 'throws'],
+};
 
 type Event =
     | {kind: 'focus'; to: Win | 'desktop'}
     | {kind: 'grab'}
     | {kind: 'close'; win: Win}
     | {kind: 'finish'; key: string; outcome: Outcome}
+    | {kind: 'fill'; key: string}
     | {kind: 'registrar'; win: Win}
     | {kind: 'busname'; win: Win}
     | {kind: 'disable'};
@@ -42,6 +51,8 @@ interface FakeHandle extends MenuHandle {
     readonly startedAt: number; // world clock when its lookup started
     readonly createdAt: number;
     destroyed: number;
+    filledAt: number | null; // null while it has no items
+    readonly listeners: Array<() => void>;
 }
 
 interface Pending {
@@ -49,6 +60,9 @@ interface Pending {
     readonly source: number;
     readonly generation: number;
     readonly startedAt: number;
+    // The empty menu an earlier source of this chain returned, which resolveFirst holds on to.
+    readonly carried: FakeHandle | null;
+    result: FakeHandle | null;
     readonly settle: (outcome: Outcome) => void;
 }
 
@@ -90,15 +104,19 @@ class World {
                 // The first source starts a chain inside refresh(); each later one continues
                 // the chain of the lookup that just returned nothing.
                 const generation = index === 0 ? this.generation : this.lastSettled!.generation;
+                const prev = index === 0 ? null : this.lastSettled!;
+                const carried = prev ? prev.carried ?? (prev.result && prev.result.filledAt === null ? prev.result : null) : null;
                 if (generation !== this.generation)
                     this.staleLookups++;
                 const p: Pending = {
-                    win, source: index, generation, startedAt: this.clock,
+                    win, source: index, generation, startedAt: this.clock, carried, result: null,
                     settle: outcome => {
                         this.pending.splice(this.pending.indexOf(p), 1);
                         this.lastSettled = p;
-                        if (outcome === 'menu')
-                            resolve(this.#handle(win, name, p.startedAt));
+                        if (outcome === 'menu' || outcome === 'empty') {
+                            p.result = this.#handle(win, name, p.startedAt, outcome === 'menu');
+                            resolve(p.result);
+                        }
                         else if (outcome === 'nothing')
                             resolve(null);
                         else
@@ -109,17 +127,18 @@ class World {
             }),
         }));
         this.controller = new Controller(sources, this.#tracker(), state => {
+            const handle = state.kind === 'menu' ? state.handle as FakeHandle : null;
             if (state.kind === 'loading' || state.kind === 'empty'
-                || (state.kind === 'menu' && (state.handle as FakeHandle).createdAt < this.clock))
+                || (handle && handle.createdAt < this.clock && handle.filledAt !== this.clock))
                 this.generation++;
         });
     }
 
-    #handle(win: Win, source: SourceName, startedAt: number): FakeHandle {
+    #handle(win: Win, source: SourceName, startedAt: number, filled: boolean): FakeHandle {
         const handle: FakeHandle = {
-            win, startedAt, createdAt: this.clock, destroyed: 0, source,
-            items: () => [], activate: (_id: MenuItemId) => {}, aboutToShow: () => {}, closed: () => {},
-            onChanged: () => {},
+            win, startedAt, createdAt: this.clock, destroyed: 0, source, filledAt: filled ? this.clock : null, listeners: [],
+            items: () => (handle.filledAt === null ? [] : [ITEM]), activate: (_id: MenuItemId) => {}, aboutToShow: () => {}, closed: () => {},
+            onChanged: l => { handle.listeners.push(l); },
             destroy: () => { handle.destroyed++; },
         };
         this.handles.push(handle);
@@ -186,8 +205,30 @@ class World {
         this.listener();
     }
 
+    // A stale lookup can only end with its result, and the empty menu it carries, destroyed:
+    // what it carries changes nothing, so it is not part of its key.
     key(p: Pending): string {
-        return `${p.win}/${SOURCE_NAMES[p.source]}/${p.generation === this.generation ? 'current' : 'stale'}/${this.#fresh(p.win, p.startedAt)}`;
+        const current = p.generation === this.generation;
+        const carries = !current ? '' : `/${p.carried ? `carries ${this.#describeHandle(p.carried)}` : 'carries none'}`;
+        return `${p.win}/${SOURCE_NAMES[p.source]}/${current ? 'current' : 'stale'}/${this.#fresh(p.win, p.startedAt)}${carries}`;
+    }
+
+    #carried(h: FakeHandle): boolean {
+        return this.pending.some(p => p.carried === h);
+    }
+
+    // Held by a lookup the bar still waits on; one only stale lookups hold is as good as destroyed.
+    #carriedByCurrent(h: FakeHandle): boolean {
+        return this.pending.some(p => p.carried === h && p.generation === this.generation);
+    }
+
+    #describeHandle(h: FakeHandle): string {
+        return `${h.win}/${this.#fresh(h.win, h.startedAt)}/${h.filledAt === null ? 'empty' : 'filled'}`;
+    }
+
+    // A live empty menu, by what tells it apart; filling one of a kind reaches what filling any does.
+    fillKey(h: FakeHandle): string {
+        return `${this.#describeHandle(h)}/${this.#carried(h) ? 'carried' : 'held'}`;
     }
 
     #fresh(w: Win, startedAt: number): string {
@@ -228,6 +269,13 @@ class World {
         case 'finish':
             this.pending.find(p => this.key(p) === e.key)!.settle(e.outcome);
             break;
+        case 'fill': {
+            const h = this.handles.find(x => x.destroyed === 0 && x.filledAt === null && this.fillKey(x) === e.key)!;
+            h.filledAt = this.clock;
+            for (const l of h.listeners)
+                l();
+            break;
+        }
         case 'registrar':
             // registrar.onChanged(xid => controller.invalidate(win => win.xid === xid))
             this.lastRegistrar.set(e.win, this.clock);
@@ -251,9 +299,13 @@ class World {
             if (seen.has(key))
                 continue;
             seen.add(key);
-            for (const outcome of ['menu', 'nothing', 'throws'] as const)
+            for (const outcome of OUTCOMES[p.source])
                 out.push({kind: 'finish', key, outcome});
         }
+        const fills = new Set(this.handles.filter(h => h.destroyed === 0 && h.filledAt === null
+            && (!this.#carried(h) || this.#carriedByCurrent(h))).map(h => this.fillKey(h)));
+        for (const key of fills)
+            out.push({kind: 'fill', key});
         if (this.disabled)
             return out;
         for (const w of this.open) {
@@ -276,19 +328,22 @@ class World {
         if (s.kind === 'empty')
             return 'empty';
         const h = s.kind === 'menu' ? s.handle as FakeHandle : null;
-        return `${s.kind}:${winOf(s.win.id)}${h ? `:${h.win}/${this.#fresh(h.win, h.startedAt)}/${h.destroyed}` : ''}`;
+        return `${s.kind}:${winOf(s.win.id)}${h ? `:${this.#describeHandle(h)}/${h.destroyed}` : ''}`;
     }
 
     // Everything that decides what the run can do next.
     fingerprint(): string {
-        const live = this.handles.filter(h => h.destroyed === 0).map(h => `${h.win}/${this.#fresh(h.win, h.startedAt)}`).sort();
+        // Merged stale lookups each carry an empty menu of the same kind: count kinds there too.
+        const live = this.handles.filter(h => h.destroyed === 0);
+        const held = live.filter(h => !this.#carried(h)).map(h => this.fillKey(h)).sort();
+        const carried = [...new Set(live.filter(h => this.#carriedByCurrent(h)).map(h => this.fillKey(h)))].sort();
         return JSON.stringify([
             [...this.open].sort(), this.focusWindow, this.shown, [...this.handlers], [...this.tracked].sort(),
             this.listener !== null, this.closed !== null, this.disabled,
             this.#describeState(this.controller.state),
             // A stale lookup can only end in its own result being destroyed, so two stale
             // lookups of one kind reach nothing one cannot: count kinds, not lookups.
-            [...new Set(this.pending.map(p => this.key(p)))].sort(), live,
+            [...new Set(this.pending.map(p => this.key(p)))].sort(), held, carried,
         ]);
     }
 
@@ -310,7 +365,8 @@ class World {
                 out.push(['P4 destroyed once', `a menu of ${h.win} was destroyed ${h.destroyed} times`]);
         }
         for (const w of WINDOWS) {
-            const live = this.handles.filter(h => h.win === w && h.destroyed === 0);
+            // An empty menu a running lookup chain holds is destroyed when that chain ends.
+            const live = this.handles.filter(h => h.win === w && h.destroyed === 0 && !this.#carried(h));
             if (!this.open.has(w) && live.length > 0)
                 out.push(['P5 no leak', `${w} closed but ${live.length} of its menus were never destroyed`]);
             else if (this.disabled && live.length > 0)
@@ -320,6 +376,9 @@ class World {
         }
         if (s.kind === 'menu' && this.#fresh(shownWin!, (s.handle as FakeHandle).startedAt) === 'outdated')
             out.push(['P6 registrar update shows', `the bar shows a menu of ${shownWin} looked up before its registrar update`]);
+        if (s.kind === 'none' && this.handles.some(h => h.win === shownWin && h.destroyed === 0 && h.filledAt !== null
+            && !this.#carried(h) && this.#fresh(h.win, h.startedAt) === 'fresh'))
+            out.push(['P9 filled menu shows', `the bar shows no menu for ${shownWin} while its menu has filled`]);
         if (this.staleLookups > 0)
             out.push(['P8 no wasted lookups', `a lookup started for a window the bar had already moved away from`]);
         if (s.kind === 'loading' && !this.pending.some(p => p.win === shownWin && p.generation === this.generation))
@@ -336,8 +395,12 @@ const describeEvent = (e: Event | {kind: 'init'; focus: string}): string => {
     case 'close': return `close window ${e.win}`;
     case 'finish': {
         const [win, source, gen, fresh] = e.key.split('/');
-        const result = e.outcome === 'menu' ? 'returns a menu' : e.outcome === 'nothing' ? 'returns nothing' : 'throws';
+        const result = {menu: 'returns a menu', empty: 'returns an empty menu', nothing: 'returns nothing', throws: 'throws'}[e.outcome];
         return `the ${source} lookup for ${win} (${gen}${fresh === 'outdated' ? ', started before the last registrar update' : ''}) ${result}`;
+    }
+    case 'fill': {
+        const [win, fresh, , where] = e.key.split('/');
+        return `${win}'s empty menu${fresh === 'outdated' ? ' (looked up before the last registrar update)' : ''}${where === 'carried' ? ', held by a running lookup,' : ''} fills`;
     }
     case 'registrar': return `the registrar reports a new menu for ${e.win} (controller.invalidate)`;
     case 'busname': return `${e.win} sets _GTK_UNIQUE_BUS_NAME (bus-name notify)`;
