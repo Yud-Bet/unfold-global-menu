@@ -44,7 +44,7 @@ export type WindowId = number & { readonly __brand: 'WindowId' };
 // What a source needs to know about a window, read once from Meta.Window at the boundary.
 export interface WindowInfo {
     readonly id: WindowId;
-    readonly pid: number;
+    readonly pid: number | null; // null when Mutter does not know the app's process
     readonly xid: number | null; // null for native Wayland windows
     readonly wmClass: string | null;
     readonly snap: string | null; // snap instance name when the app runs as a snap

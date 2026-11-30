@@ -104,7 +104,9 @@ interface ResourceFile {
 
 // The executable, the app's own shared objects, and any standalone .gresource bundle it
 // loaded (GLib maps those, as GJS, Rust and some C++ apps use); system libraries are skipped.
-async function resourceFiles(pid: number): Promise<ResourceFile[]> {
+async function resourceFiles(pid: number | null): Promise<ResourceFile[]> {
+    if (pid === null)
+        return [];
     const exe = `/proc/${pid}/exe`;
     let exeTarget: string;
     try {
@@ -161,6 +163,19 @@ function toGioMenu(items: readonly UiItem[]): Gio.Menu {
     return menu;
 }
 
+// The process whose files hold the window's menus. When Mutter does not know it, the process
+// behind the window's D-Bus connection; only then, as a Flatpak app's connection is its proxy's.
+async function menuPid(win: WindowInfo, gtk: NonNullable<WindowInfo['gtk']>): Promise<number | null> {
+    if (win.pid !== null)
+        return win.pid;
+    try {
+        const reply = await dbusCall(Gio.DBus.session, 'org.freedesktop.DBus', '/org/freedesktop/DBus',
+            'org.freedesktop.DBus', 'GetConnectionUnixProcessID', new GLib.Variant('(s)', [gtk.busName]), '(u)');
+        return (reply.deepUnpack() as [number])[0];
+    } catch {
+        return null;
+    }
+}
 
 // "app.quit", "win.new-tab", ... as the app exports them right now.
 async function describeAll(gtk: NonNullable<WindowInfo['gtk']>): Promise<Set<string>> {
@@ -200,7 +215,7 @@ export function actionsSource(): MenuSource {
             const groups = actionGroups(gtk);
             // Our DescribeAll replies after the groups' own (one connection, in order), so the
             // groups are loaded by the time it resolves; no timer to race against.
-            const [files, exported] = await Promise.all([resourceFiles(win.pid), describeAll(gtk)]);
+            const [files, exported] = await Promise.all([menuPid(win, gtk).then(resourceFiles), describeAll(gtk)]);
             const menus = (await Promise.all(files.map(menusOf))).flat();
             const picked = pickMenu(menus, action => exported.has(action));
             if (!picked)
