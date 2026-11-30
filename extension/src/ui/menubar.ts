@@ -68,6 +68,7 @@ export class MenuBar {
     #nextRole = 0;
     #logged = '';
     #state: BarState = {kind: 'empty'};
+    #destroyed = false;
     readonly #labelItems: LabelItems;
 
     constructor(labelItems: LabelItems) {
@@ -108,6 +109,7 @@ export class MenuBar {
     }
 
     destroy(): void {
+        this.#destroyed = true;
         for (const shown of this.#shown.values())
             shown.button.destroy();
         this.#shown.clear();
@@ -133,10 +135,14 @@ export class MenuBar {
             for (const item of entry.items) {
                 const menuItem = new PopupMenu.PopupMenuItem(item.label);
                 menuItem.setSensitive(item.run !== null);
-                // The run changes what the items say, so render them again.
+                // The run changes what the items say, so render them again. Not yet: the menu closes
+                // after this handler, and rendering now destroys this button under the closing menu.
                 menuItem.connect('activate', () => {
                     item.run?.();
-                    this.render(this.#state);
+                    afterClosed(button.menu as PopupMenu.PopupMenu, () => {
+                        if (!this.#destroyed)
+                            this.render(this.#state);
+                    });
                 });
                 (button.menu as PopupMenu.PopupMenu).addMenuItem(menuItem);
             }
@@ -184,6 +190,23 @@ export class MenuBar {
 function onOpenChanged(menu: PopupMenu.PopupMenuBase, listener: (open: boolean) => void): void {
     (menu as unknown as {connect: (s: string, cb: (m: unknown, open: boolean) => void) => number})
         .connect('open-state-changed', (_m, open) => listener(open));
+}
+
+// Runs `run` once the menu has closed and its close callback has returned.
+function afterClosed(menu: PopupMenu.PopupMenu, run: () => void): void {
+    const later = () => GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+        run();
+        return GLib.SOURCE_REMOVE;
+    });
+    if (!menu.isOpen) {
+        later();
+        return;
+    }
+    const m = menu as unknown as {connect: (s: string, cb: () => void) => number; disconnect: (id: number) => void};
+    const id = m.connect('menu-closed', () => {
+        m.disconnect(id);
+        later();
+    });
 }
 
 // The panel's menu manager fades one menu out and the next in when the pointer moves to another
