@@ -10,7 +10,7 @@ import * as BoxPointer from 'resource:///org/gnome/shell/ui/boxpointer.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import type {BarState, MenuHandle, MenuItem, MenuItemId} from '../model.ts';
+import type {BarState, MenuHandle, MenuItem, MenuItemId, WindowId} from '../model.ts';
 import {APP_ROOT, describeTree, topLevels, type TopLevel} from '../bar.ts';
 
 interface PanelBoxes {
@@ -29,7 +29,7 @@ export type LabelItems = (state: Exclude<BarState, {kind: 'empty'}>) => readonly
 // What one panel button shows. `key` decides whether an existing button is reused.
 type Entry =
     | {readonly kind: 'label'; readonly key: string; readonly appName: string; readonly items: readonly LabelItem[]}
-    | {readonly kind: 'menu'; readonly key: string; readonly top: TopLevel; readonly handle: MenuHandle};
+    | {readonly kind: 'menu'; readonly key: string; readonly top: TopLevel; readonly handle: MenuHandle; readonly win: WindowId};
 
 interface Shown {
     readonly button: PanelMenu.Button;
@@ -48,7 +48,7 @@ function entriesFor(state: BarState, handleSerial: (h: MenuHandle) => number, la
     case 'menu': {
         const serial = handleSerial(state.handle);
         const tops = topLevels(state.handle.items(), state.win.appName);
-        const menus: Entry[] = tops.map(top => ({kind: 'menu', key: `${serial}:${top.id}`, top, handle: state.handle}));
+        const menus: Entry[] = tops.map(top => ({kind: 'menu', key: `${serial}:${top.id}`, top, handle: state.handle, win: state.win.id}));
         // A flat menu is already shown under the app's name.
         if (tops.some(top => top.id === APP_ROOT))
             return menus;
@@ -157,8 +157,27 @@ export class MenuBar {
         // Hang the menu from the button's left edge, like a menu bar, instead of centering it.
         menu.setSourceAlignment(0);
         switchInstantly(menu);
-        onOpenChanged(menu, open => (open ? handle.aboutToShow(top.id) : handle.closed(top.id)));
-        const cascade = new Cascade(menu, handle);
+        // The picked item is sent once the menu has closed and the app has focus back: on X11 the
+        // menu's grab takes the focus, and Electron apps ignore a click while unfocused. "closed"
+        // follows the click, as the app would see from its own menu bar.
+        let picked: MenuItemId | null = null;
+        onOpenChanged(menu, open => {
+            if (open) {
+                handle.aboutToShow(top.id);
+                return;
+            }
+            whenFocused(entry.win, () => {
+                if (this.#destroyed)
+                    return;
+                if (picked !== null)
+                    handle.activate(picked);
+                picked = null;
+                handle.closed(top.id);
+            });
+        });
+        const cascade = new Cascade(menu, handle, id => {
+            picked = id;
+        });
         cascade.fill(top.children);
         this.#track(entry.key, {button, cascade, signature});
         return button;
@@ -190,6 +209,30 @@ export class MenuBar {
 function onOpenChanged(menu: PopupMenu.PopupMenuBase, listener: (open: boolean) => void): void {
     (menu as unknown as {connect: (s: string, cb: (m: unknown, open: boolean) => void) => number})
         .connect('open-state-changed', (_m, open) => listener(open));
+}
+
+const FOCUS_WAIT_MS = 300;
+
+// Runs `run` once the window has focus, or after FOCUS_WAIT_MS if focus went elsewhere.
+function whenFocused(id: WindowId, run: () => void): void {
+    const focused = () => global.display.focus_window?.get_id() === id;
+    if (focused()) {
+        run();
+        return;
+    }
+    const finish = () => {
+        global.display.disconnect(signal);
+        GLib.source_remove(timeout);
+        run();
+    };
+    const signal = global.display.connect('notify::focus-window', () => {
+        if (focused())
+            finish();
+    });
+    const timeout = GLib.timeout_add(GLib.PRIORITY_DEFAULT, FOCUS_WAIT_MS, () => {
+        finish();
+        return GLib.SOURCE_REMOVE;
+    });
 }
 
 // Runs `run` once the menu has closed and its close callback has returned.
@@ -282,6 +325,7 @@ interface Level {
 class Cascade {
     readonly #root: PopupMenu.PopupMenu;
     readonly #handle: MenuHandle;
+    readonly #pick: (id: MenuItemId) => void;
     readonly #levels: Level[] = [];
     readonly #sources = new Map<MenuItemId, Source>();
     // The ids of the open submenus, outermost first. Refills keep it, so the
@@ -290,9 +334,10 @@ class Cascade {
     #closeTimer = 0;
     #trail: Point[] = [];
 
-    constructor(root: PopupMenu.PopupMenu, handle: MenuHandle) {
+    constructor(root: PopupMenu.PopupMenu, handle: MenuHandle, pick: (id: MenuItemId) => void) {
         this.#root = root;
         this.#handle = handle;
+        this.#pick = pick;
         onOpenChanged(root, open => {
             if (!open)
                 this.#closeFrom(0);
@@ -329,7 +374,7 @@ class Cascade {
                     }));
                 }
                 entry.setSensitive(item.enabled);
-                entry.connect('activate', () => this.#handle.activate(item.id));
+                entry.connect('activate', () => this.#pick(item.id));
                 menu.addMenuItem(entry);
             } else {
                 const entry = new PopupMenu.PopupMenuItem(item.label);
