@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Run tools/verify.py against another GNOME release, in a headless shell inside a container.
 # Usage: tools/containers/verify.sh [TAG]   (default 25.10, GNOME 49)
 #   TAG is an Ubuntu tag (24.10 for GNOME 47 up to 26.10 for 51) or a Fedora image (fedora:42).

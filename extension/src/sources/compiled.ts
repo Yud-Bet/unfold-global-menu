@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The "actions" route: GTK apps with a hamburger menu export their actions but
 // not the menu. Read the <menu> definitions compiled into the app's GResources,
 // keep the one that best matches the exported actions, and drive it over D-Bus.

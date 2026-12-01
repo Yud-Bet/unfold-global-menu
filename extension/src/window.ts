@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Reading WindowInfo from Meta.Window, once, at the boundary.
 
 import Meta from 'gi://Meta';

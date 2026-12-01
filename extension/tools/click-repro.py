@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Click a top-level menu button with a real (virtual) pointer and check the menu opens.
 
 Opening the menu programmatically (menu.open()) skips the input grab a click takes, so

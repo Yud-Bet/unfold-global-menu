@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Screenshot the nested shell's host window: xwd, then XWD -> PNG with GdkPixbuf.
 
 Usage (with DISPLAY set to the host X display): shot.py OUT.png [WIDTHxHEIGHT]

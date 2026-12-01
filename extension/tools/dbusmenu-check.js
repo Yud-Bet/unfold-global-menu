@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // End-to-end check of the registrar + dbusmenu route outside GNOME Shell, because the
 // nested Mutter 46 shell segfaults when an Xwayland window takes focus.
 // Run: dbus-run-session -- gjs -m tools/dbusmenu-check.js   (npm run check:dbusmenu)

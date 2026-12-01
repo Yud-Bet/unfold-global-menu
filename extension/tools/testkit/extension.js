@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Installed only into the nested test shell by tools/nested.sh.
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 

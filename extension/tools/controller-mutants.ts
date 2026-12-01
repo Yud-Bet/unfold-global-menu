@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Shows that tools/controller-check.ts can fail: each mutant breaks one guard in a copy of
 // src/controller.ts, and the check must report the named property on that copy.
 // A mutant whose text no longer appears in src/controller.ts fails too: update it.

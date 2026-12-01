@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Exhaustive check of the real Controller (src/controller.ts) against every order of
 // events up to a bound: focus changes, a panel menu's grab, window closes, menu lookups
 // finishing (with a menu, an empty menu, nothing, or throwing) in any order, an empty menu

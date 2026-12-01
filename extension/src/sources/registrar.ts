@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // com.canonical.AppMenu.Registrar: where X11 apps (Chrome, Electron, Qt) announce
 // the dbusmenu object for each window. We own the name, or ask whoever does.
 

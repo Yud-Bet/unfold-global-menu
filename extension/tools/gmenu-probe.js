@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Resolve a live window's GMenu export through gmenuSource, outside GNOME Shell.
 // Run: gjs -m tools/gmenu-probe.js <bus name> <menubar path> [Menu/Item to click]   (values from xprop _GTK_*)
 import GLib from 'gi://GLib';

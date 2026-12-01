@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Choosing which compiled <menu> stands in for an app's menu bar. Pure module.
 
 import type {UiItem, UiMenu} from './menuxml.ts';

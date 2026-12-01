@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Promise wrapper for one D-Bus method call.
 
 import Gio from 'gi://Gio';

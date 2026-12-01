@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Stand-in for the systemd user manager on the nested session's private bus.
 
 gnome-shell sees it runs inside a systemd unit and asks systemd to start

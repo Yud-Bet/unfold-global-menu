@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Loading the GTK module (gtk-module/, from the unfold-global-menu-gtk-module package) into a
 // strictly confined snap. The session's GTK_MODULES cannot reach it: a strict snap may map
 // code only from ~/snap/<name>/, so each snap gets its own copy of the module and a

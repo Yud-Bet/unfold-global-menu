@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The one menu shape every source produces and the renderer consumes.
 // Pure module: no gi:// imports, so tests run under plain node.
 

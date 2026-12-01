@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Fedora twin of Dockerfile. fedora:41 (GNOME 47) segfaults headless here even with no extensions; fedora:42+ boots.
 ARG BASE=fedora:42
 FROM ${BASE}

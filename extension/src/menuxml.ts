@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // GtkBuilder <menu> definitions parsed from .ui XML. Pure module.
 
 // An attribute as written in the .ui file. `type` is a GVariant type string when given.

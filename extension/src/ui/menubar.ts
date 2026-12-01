@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Renders BarState into the top panel: one PanelMenu.Button per top-level menu,
 // after the Activities button, sharing Main.panel.menuManager so hovering
 // across buttons switches menus like a menu bar.

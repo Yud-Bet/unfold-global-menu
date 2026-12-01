@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Inside the private bus. See nested.sh.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)

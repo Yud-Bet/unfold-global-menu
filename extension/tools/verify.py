@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Drive the nested shell started by tools/nested.sh: launch test apps, read the
 panel the extension rendered (the real St actors, via org.gnome.Shell.Eval),
 activate one harmless item per app, and screenshot the nested window.

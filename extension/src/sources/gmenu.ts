@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // GMenuModel menus: exported by GTK apps over D-Bus (org.gtk.Menus), or built
 // locally from compiled .ui files (sources/compiled.ts). Both go through liveMenu.
 

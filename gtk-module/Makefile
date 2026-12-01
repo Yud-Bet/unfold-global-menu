@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Needs libgtk-3-dev. Links only libraries every GTK3 runtime ships, so the module
 # also loads inside snaps and flatpaks whose runtime differs from the build host.
 CFLAGS ?= -O2 -g -Wall -Wextra -Wno-unused-parameter
@@ -29,6 +30,17 @@ deb: $(LIB)
 	rm -rf build/deb
 	$(MAKE) install DESTDIR=build/deb
 	mkdir -p build/deb/DEBIAN
+	mkdir -p build/deb/usr/share/doc/unfold-global-menu-gtk-module
+	printf '%s\n' \
+		'Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/' \
+		'Upstream-Name: unfold-global-menu' \
+		'' \
+		'Files: *' \
+		'Copyright: 2026 Huan Nguyen' \
+		'License: GPL-2.0-or-later' \
+		' On Debian systems, the complete text of the GNU General Public License' \
+		' version 2 can be found in /usr/share/common-licenses/GPL-2.' \
+		>build/deb/usr/share/doc/unfold-global-menu-gtk-module/copyright
 	printf '%s\n' \
 		'Package: unfold-global-menu-gtk-module' \
 		'Version: $(VERSION)' \
