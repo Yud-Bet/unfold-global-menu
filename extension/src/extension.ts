@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import type Meta from 'gi://Meta';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import type {MenuSource, WindowId} from './model.ts';
@@ -16,13 +18,18 @@ export default class UnfoldGlobalMenuExtension extends Extension {
     #registrar: Registrar | null = null;
     #bar: MenuBar | null = null;
     #controller: Controller | null = null;
+    #refresh: Gio.Cancellable | null = null;
 
     enable(): void {
         const registrar = new Registrar();
         registrar.start();
         // Tried in order; the first source with a menu for the window wins.
         const sources: MenuSource[] = [dbusmenuSource(registrar), gmenuSource, actionsSource()];
-        refreshSnapModules();
+        const refresh = new Gio.Cancellable();
+        refreshSnapModules(refresh).catch(e => {
+            if (!(e instanceof GLib.Error && e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED)))
+                console.error('unfold-global-menu: cannot refresh the snap menu modules', e);
+        });
         const bar = new MenuBar(snapLabelItems);
         const controller = new Controller(sources, focusTracker(), state => bar.render(state));
         registrar.onChanged(xid => controller.invalidate(win => win.xid === xid));
@@ -30,9 +37,12 @@ export default class UnfoldGlobalMenuExtension extends Extension {
         this.#registrar = registrar;
         this.#bar = bar;
         this.#controller = controller;
+        this.#refresh = refresh;
     }
 
     disable(): void {
+        this.#refresh?.cancel();
+        this.#refresh = null;
         this.#controller?.stop();
         this.#bar?.destroy();
         this.#registrar?.stop();

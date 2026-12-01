@@ -5,9 +5,9 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {disableSnapModule, enableSnapModule, snapModuleState} from '../snapsetup.ts';
 import type {LabelItems} from './menubar.ts';
 
-function run(change: () => void, done: string): void {
+async function run(change: () => Promise<void>, done: string): Promise<void> {
     try {
-        change();
+        await change();
         Main.notify('Unfold Global Menu', done);
     } catch (e) {
         console.error('unfold-global-menu: snap module setup failed', e);
@@ -27,13 +27,13 @@ export const snapLabelItems: LabelItems = state => {
     case 'off':
         return state.kind === 'none'
             ? [{label: "Show this app's menu in the top bar",
-                run: () => run(() => enableSnapModule(snap), `Restart ${win.appName} to show its menu in the top bar.`)}]
+                run: () => void run(() => enableSnapModule(snap), `Restart ${win.appName} to show its menu in the top bar.`)}]
             : [];
     case 'on':
         return [
             ...(state.kind === 'none' ? [{label: `Restart ${win.appName} to show its menu`, run: null}] : []),
             {label: "Stop showing this app's menu here",
-                run: () => run(() => disableSnapModule(snap), `Restart ${win.appName} to get its own menu bar back.`)},
+                run: () => void run(() => disableSnapModule(snap), `Restart ${win.appName} to get its own menu bar back.`)},
         ];
     }
 };

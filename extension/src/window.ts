@@ -26,13 +26,15 @@ export function appWindow(focused: Meta.Window | null): Meta.Window | null {
     return focused && APP_WINDOW_TYPES.has(focused.get_window_type()) ? rootWindow(focused) : null;
 }
 
-const SHELL_PID = new Gio.Credentials().get_unix_pid();
+// Read on first use: extensions create no GObjects before enable().
+let shellPid = 0;
 
 // The app's process, or null when Mutter does not know it: it reports -1, or, for a client that
 // reached it through a socket of the shell's own (Nautilus 48 does), the shell's pid.
 function appPid(win: Meta.Window): number | null {
     const pid = win.get_pid();
-    return pid > 0 && pid !== SHELL_PID ? pid : null;
+    shellPid ||= new Gio.Credentials().get_unix_pid();
+    return pid > 0 && pid !== shellPid ? pid : null;
 }
 
 function snapOf(pid: number | null): string | null {

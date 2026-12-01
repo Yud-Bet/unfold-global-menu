@@ -9,6 +9,10 @@ stage=build/stage
 rm -rf build
 mkdir -p "$stage"
 cp -r dist/. metadata.json stylesheet.css ../LICENSE "$stage/"
+# Type-only modules compile to a bare `export {};` that nothing imports at run time.
+find "$stage" -name '*.js' | while read -r f; do
+    grep -qv -e '^//' -e '^export {};$' "$f" || rm "$f"
+done
 extra=$(cd "$stage" && for f in *; do
     case $f in extension.js | prefs.js | metadata.json | stylesheet.css) ;; *) printf ' --extra-source=%s' "$f" ;; esac
 done)

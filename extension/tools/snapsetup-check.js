@@ -11,15 +11,25 @@ const ls = () => {
     const [, out] = GLib.spawn_command_line_sync(`find ${home} -type f`);
     print(new TextDecoder().decode(out).trim().split('\n').map(l => `  ${l.replace(home, '~')}`).join('\n'));
 };
-print(`state: ${snapModuleState(snap)}`);
-if (snapModuleState(snap) === 'missing')
-    imports.system.exit(1);
-enableSnapModule(snap);
-print(`after enable: ${snapModuleState(snap)}`);
-ls();
-const [, entry] = GLib.spawn_command_line_sync(`sh -c "grep -h '^Exec=\\|^X-Global' ${GLib.get_user_data_dir()}/applications/*.desktop"`);
-print(new TextDecoder().decode(entry).trim());
-refreshSnapModules();
-disableSnapModule(snap);
-print(`after disable: ${snapModuleState(snap)}`);
-ls();
+async function main() {
+    print(`state: ${snapModuleState(snap)}`);
+    if (snapModuleState(snap) === 'missing')
+        return 1;
+    await enableSnapModule(snap);
+    print(`after enable: ${snapModuleState(snap)}`);
+    ls();
+    const [, entry] = GLib.spawn_command_line_sync(`sh -c "grep -h '^Exec=\\|^X-Global' ${GLib.get_user_data_dir()}/applications/*.desktop"`);
+    print(new TextDecoder().decode(entry).trim());
+    await refreshSnapModules();
+    await disableSnapModule(snap);
+    print(`after disable: ${snapModuleState(snap)}`);
+    ls();
+    return 0;
+}
+
+// The file IO is async: run a main loop until it is done.
+const loop = new GLib.MainLoop(null, false);
+let status = 1;
+main().then(s => (status = s), e => logError(e)).finally(() => loop.quit());
+loop.run();
+imports.system.exit(status);

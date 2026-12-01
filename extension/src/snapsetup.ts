@@ -32,33 +32,82 @@ function systemModule(): string | null {
     return SYSTEM_MODULE_DIRS.map(dir => `${dir}/${MODULE}`).find(exists) ?? null;
 }
 
-function children(dir: string): string[] {
+// Gio's async calls as promises: shell code must not block on file IO.
+function finished<T>(start: (done: Gio.AsyncReadyCallback) => void, finish: (res: Gio.AsyncResult) => T): Promise<T> {
+    return new Promise((resolve, reject) => {
+        start((_source, res) => {
+            try {
+                resolve(finish(res));
+            } catch (e) {
+                reject(e);
+            }
+        });
+    });
+}
+
+const PRIORITY = GLib.PRIORITY_DEFAULT;
+
+async function children(dir: string, cancellable: Gio.Cancellable | null = null): Promise<string[]> {
+    const file = Gio.File.new_for_path(dir);
+    let iter: Gio.FileEnumerator;
     try {
-        const names: string[] = [];
-        const iter = Gio.File.new_for_path(dir).enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
-        for (let info = iter.next_file(null); info; info = iter.next_file(null))
-            names.push(info.get_name());
-        iter.close(null);
-        return names;
+        iter = await finished(done => file.enumerate_children_async('standard::name', Gio.FileQueryInfoFlags.NONE,
+            PRIORITY, cancellable, done), res => file.enumerate_children_finish(res));
     } catch {
-        return [];
+        return []; // no such folder
+    }
+    const names: string[] = [];
+    for (;;) {
+        const infos = await finished(done => iter.next_files_async(64, PRIORITY, cancellable, done),
+            res => iter.next_files_finish(res));
+        if (infos.length === 0)
+            break;
+        names.push(...infos.map(info => info.get_name()));
+    }
+    await finished(done => iter.close_async(PRIORITY, cancellable, done), res => iter.close_finish(res));
+    return names;
+}
+
+async function readBytes(path: string, cancellable: Gio.Cancellable | null = null): Promise<Uint8Array> {
+    const file = Gio.File.new_for_path(path);
+    return (await finished(done => file.load_contents_async(cancellable, done), res => file.load_contents_finish(res)))[1];
+}
+
+async function read(path: string): Promise<string> {
+    return new TextDecoder().decode(await readBytes(path));
+}
+
+async function write(path: string, contents: Uint8Array | string, cancellable: Gio.Cancellable | null = null): Promise<void> {
+    const file = Gio.File.new_for_path(path);
+    const bytes = new GLib.Bytes(typeof contents === 'string' ? new TextEncoder().encode(contents) : contents);
+    await finished(done => file.replace_contents_bytes_async(bytes, null, false, Gio.FileCreateFlags.REPLACE_DESTINATION,
+        cancellable, done), res => file.replace_contents_finish(res));
+}
+
+async function remove(path: string): Promise<void> {
+    const file = Gio.File.new_for_path(path);
+    try {
+        await finished(done => file.delete_async(PRIORITY, null, done), res => file.delete_finish(res));
+    } catch (e) {
+        if (!(e instanceof GLib.Error && e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND)))
+            throw e;
     }
 }
 
-function read(path: string): string {
-    return new TextDecoder().decode(GLib.file_get_contents(path)[1]);
-}
-
 // Replace by rename: a running app keeps its mapping of the old file instead of crashing.
-function copyByRename(from: string, to: string): void {
-    const tmp = Gio.File.new_for_path(`${to}.new`);
-    Gio.File.new_for_path(from).copy(tmp, Gio.FileCopyFlags.OVERWRITE, null, null);
-    tmp.move(Gio.File.new_for_path(to), Gio.FileCopyFlags.OVERWRITE, null, null);
+async function copyByRename(from: string, to: string, cancellable: Gio.Cancellable | null = null): Promise<void> {
+    const tmp = `${to}.new`;
+    await write(tmp, await readBytes(from, cancellable), cancellable);
+    Gio.File.new_for_path(tmp).move(Gio.File.new_for_path(to), Gio.FileCopyFlags.OVERWRITE, null, null); // one rename(2)
 }
 
-function sameFile(a: string, b: string): boolean {
+async function sameFile(a: string, b: string, cancellable: Gio.Cancellable | null): Promise<boolean> {
     const attrs = 'standard::size,time::modified';
-    const [x, y] = [a, b].map(p => Gio.File.new_for_path(p).query_info(attrs, Gio.FileQueryInfoFlags.NONE, null));
+    const [x, y] = await Promise.all([a, b].map(path => {
+        const file = Gio.File.new_for_path(path);
+        return finished(done => file.query_info_async(attrs, Gio.FileQueryInfoFlags.NONE, PRIORITY, cancellable, done),
+            res => file.query_info_finish(res));
+    }));
     return x.get_size() === y.get_size() && x.get_modification_date_time()!.compare(y.get_modification_date_time()!) <= 0;
 }
 
@@ -68,45 +117,47 @@ export function snapModuleState(snap: string): SnapModuleState {
     return systemModule() ? 'off' : 'missing';
 }
 
-export function enableSnapModule(snap: string): void {
+export async function enableSnapModule(snap: string): Promise<void> {
     const module = systemModule();
     if (!module)
         throw new Error('the unfold-global-menu-gtk-module package is not installed');
     const dir = snapDir(snap);
     GLib.mkdir_with_parents(dir, 0o755);
-    copyByRename(module, `${dir}/${MODULE}`);
+    await copyByRename(module, `${dir}/${MODULE}`);
     const launcher = `${dir}/launch`;
-    GLib.file_set_contents(launcher,
+    await write(launcher,
         `#!/bin/sh\nGTK_MODULES="${dir}/${MODULE}\${GTK_MODULES:+:$GTK_MODULES}" exec /snap/bin/"$@"\n`);
     GLib.chmod(launcher, 0o755);
     GLib.mkdir_with_parents(overridesDir(), 0o755);
-    for (const name of children(SNAPD_ENTRIES).filter(n => n.startsWith(`${snap}_`) && n.endsWith('.desktop')))
-        GLib.file_set_contents(`${overridesDir()}/${name}`, rewriteDesktopEntry(read(`${SNAPD_ENTRIES}/${name}`), launcher, snap));
+    for (const name of (await children(SNAPD_ENTRIES)).filter(n => n.startsWith(`${snap}_`) && n.endsWith('.desktop')))
+        await write(`${overridesDir()}/${name}`, rewriteDesktopEntry(await read(`${SNAPD_ENTRIES}/${name}`), launcher, snap));
 }
 
-export function disableSnapModule(snap: string): void {
-    for (const name of children(overridesDir()).filter(n => n.startsWith(`${snap}_`))) {
+export async function disableSnapModule(snap: string): Promise<void> {
+    for (const name of (await children(overridesDir())).filter(n => n.startsWith(`${snap}_`))) {
         const path = `${overridesDir()}/${name}`;
-        if (read(path).includes(`\n${OVERRIDE_KEY}=${snap}\n`))
-            GLib.unlink(path);
+        if ((await read(path)).includes(`\n${OVERRIDE_KEY}=${snap}\n`))
+            await remove(path);
     }
     const dir = snapDir(snap);
     for (const name of [MODULE, 'launch'])
-        GLib.unlink(`${dir}/${name}`);
-    GLib.rmdir(dir);
+        await remove(`${dir}/${name}`);
+    await remove(dir);
 }
 
 // After the package updates, give every snap that loads the module the new copy.
-export function refreshSnapModules(): void {
+export async function refreshSnapModules(cancellable: Gio.Cancellable | null = null): Promise<void> {
     const module = systemModule();
     if (!module)
         return;
-    for (const snap of children(`${GLib.get_home_dir()}/snap`)) {
+    for (const snap of await children(`${GLib.get_home_dir()}/snap`, cancellable)) {
         const copy = `${snapDir(snap)}/${MODULE}`;
         try {
-            if (exists(copy) && !sameFile(module, copy))
-                copyByRename(module, copy);
+            if (exists(copy) && !await sameFile(module, copy, cancellable))
+                await copyByRename(module, copy, cancellable);
         } catch (e) {
+            if (e instanceof GLib.Error && e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                return;
             console.error(`unfold-global-menu: cannot refresh the menu module of ${snap}`, e);
         }
     }
