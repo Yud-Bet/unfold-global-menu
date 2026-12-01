@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
 # A headless GNOME Shell of another release, for running tools/verify.py against it.
 # Built and run by tools/containers/verify.sh.
 ARG BASE=ubuntu:25.10

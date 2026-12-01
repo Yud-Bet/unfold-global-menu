@@ -190,3 +190,7 @@ The scripts in `extension/tools/` run one menu source outside GNOME Shell. Run `
 | `gjs -m tools/snapsetup-check.js <snap>` | Sets a snap up for the GTK module and removes the setup again. Run it with `HOME` and `XDG_DATA_HOME` set to an empty folder. |
 
 Both probes print the menu tree. Pass a path such as `File/Open File...` to also click that item.
+
+## License
+
+GPL-2.0-or-later. See [LICENSE](LICENSE).

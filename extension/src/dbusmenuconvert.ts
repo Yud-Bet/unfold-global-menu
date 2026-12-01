@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // com.canonical.dbusmenu GetLayout results -> MenuItem trees. Pure module.
 
 import type {MenuItem, MenuItemId} from './model.ts';

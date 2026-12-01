@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Exercise the snap module setup against a throwaway HOME and XDG_DATA_HOME.
 // Run: HOME=$(mktemp -d) XDG_DATA_HOME=$HOME/data gjs -m tools/snapsetup-check.js <snap>
 // Needs the unfold-global-menu-gtk-module package installed and a snap with desktop entries.

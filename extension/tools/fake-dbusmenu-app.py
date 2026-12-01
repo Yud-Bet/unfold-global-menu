@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """An X11 window that publishes a menu with libdbusmenu-glib and registers it with
 com.canonical.AppMenu.Registrar, like Chrome, Electron and Qt apps do. Each click
 prints `clicked <label>` so tools/verify.py can see activation land.

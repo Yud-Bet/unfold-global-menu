@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // GMenuModel-shaped data -> MenuItem trees. Pure module: the gi adapters in
 // sources/gmenu.ts implement these views over Gio.MenuModel and Gio.ActionGroup.
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // com.canonical.dbusmenu client for windows registered with the AppMenu registrar.
 
 import Gio from 'gi://Gio';

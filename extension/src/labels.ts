@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Label and accelerator text. Pure module.
 
 // "_File" -> "File", "Save __As" -> "Save _As".

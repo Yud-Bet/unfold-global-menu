@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Checks the in-process GResource reader against the `gresource` CLI it replaced: for each
 // file, the menus compiledMenus() parses must equal the menus parsed from `gresource list` +
 // `gresource extract`. Needs the CLI (libglib2.0-bin on Ubuntu, glib2-devel on Fedora).

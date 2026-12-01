@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Finds the GResource bundles an ELF file carries, the way `gresource` (gio/gresource-tool.c)
 // does with libelf: SHT_PROGBITS sections named ".gresource.*". Pure module.
 

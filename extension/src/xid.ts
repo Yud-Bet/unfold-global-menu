@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // X11 window ids from Meta.Window.get_description(). Pure module.
 
 // "0x4a00003 (Window tit)" -> 0x4a00003. Wayland descriptions ("W12") have none.

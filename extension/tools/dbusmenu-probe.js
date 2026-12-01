@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Resolve a live X11 window's menu through dbusmenuSource with no registrar entry,
 // the way the shell reaches a strict snap, outside GNOME Shell.
 // Run: npm run build && gjs -m tools/dbusmenu-probe.js <xid> [Menu/Item to click]

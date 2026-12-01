@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Run the extension in a nested GNOME Shell (Wayland, with Xwayland) on a private
 # session bus, with dconf and the extension install isolated under $GM_NESTED_DIR.
 # Usage: tools/nested.sh [command...]

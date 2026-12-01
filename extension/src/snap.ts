@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Snap facts the GTK module setup needs. Pure module.
 
 // The key our desktop entry overrides carry, naming the snap they launch.

@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Report which route can read each open window's menu: GMenuModel, dbusmenu, or AT-SPI.
 
 X11 only. Run with --registrar SECONDS to own com.canonical.AppMenu.Registrar for that

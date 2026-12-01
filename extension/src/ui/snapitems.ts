@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Items under a snap app's name in the panel that load the GTK module into it or stop that.
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';

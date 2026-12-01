@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Turning a menu tree into panel top-level entries, and logging it. Pure module.
 
 import type {MenuItem, MenuItemId} from './model.ts';

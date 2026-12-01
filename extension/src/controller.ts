@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The one owner of BarState. Pure module: focus tracking and rendering are injected.
 
 import type {BarState, MenuHandle, MenuSource, WindowId, WindowInfo} from './model.ts';

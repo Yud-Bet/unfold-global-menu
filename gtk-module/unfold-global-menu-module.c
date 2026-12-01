@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // GTK3 module: export every window's GtkMenuBar as com.canonical.dbusmenu.
 //
 // For GTK apps that build a plain GtkMenuBar (SWT apps such as DBeaver and Eclipse),
