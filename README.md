@@ -1,6 +1,6 @@
 # Unfold Global Menu
 
-A global menu bar for GNOME Shell 46 (Ubuntu 24.04 LTS). It shows the focused app's menus in the top panel, like the macOS menu bar. Click **File**, **Edit**, or any other top-level item in the panel to open that menu of the focused app.
+A global menu bar for GNOME Shell 46 to 51 (Ubuntu 24.04 LTS to 26.10, Fedora 45). It shows the focused app's menus in the top panel, like the macOS menu bar. Click **File**, **Edit**, or any other top-level item in the panel to open that menu of the focused app.
 
 The name comes from the feature most global menus lack. It unfolds the hamburger menu of GTK4 and libadwaita apps into the top panel as a real menu bar. It needs no separate registrar or daemon.
 
@@ -16,7 +16,7 @@ The extension owns `com.canonical.AppMenu.Registrar`, so you don't need a separa
 
 Some GTK3 apps build a plain `GtkMenuBar` and export nothing, for example SWT apps such as DBeaver and Eclipse. For these apps, install the optional GTK module in [gtk-module/](gtk-module/). The module exports the menu bar as dbusmenu. While the panel shows the app's menu, the module hides the menu bar inside the app window.
 
-The extension supports GNOME Shell 46. Menus work best for X11 and Xwayland windows. Native Wayland windows get a menu only from the two GTK sources.
+The extension supports GNOME Shell 46 to 51. Menus work best for X11 and Xwayland windows. Native Wayland windows get a menu from the two GTK sources and from the GTK module; apps that export dbusmenu themselves (Chrome, Electron, Qt) need to run under Xwayland.
 
 ## How it compares
 
@@ -24,17 +24,17 @@ Other GNOME global menu extensions, as their own READMEs and extensions.gnome.or
 
 | | Unfold Global Menu | [Global Menu (Orbit)](https://github.com/Unmade760/orbit-global-menu) | [Global Menu for GNOME](https://github.com/ShiroOSL/global-menu-for-gnome) | [Fildem](https://github.com/gonzaarcr/fildem) |
 | --- | --- | --- | --- | --- |
-| GNOME Shell | 46 | 48 to 51 | 47 to 51 | Not stated |
+| GNOME Shell | 46 to 51 | 48 to 51 | 47 to 51 | Not stated |
 | Extra install | None. An optional GTK module covers SWT apps. | Optional daemon, needed for menus that apps export | None | Required external program |
 | Menus apps export (dbusmenu, GMenuModel) | Yes, with a built-in registrar | Yes, through the daemon | Not stated | Yes, through `appmenu-gtk-module` |
 | GTK4 and libadwaita apps with only a hamburger menu | Real menus, read from the app's compiled menu definitions | Shortcut-based menu for 292 known apps | Fixed File, Edit, View, Go, Window, Help menus | Not stated |
 | Other menus | None | Shortcut menus, then a generic window menu | Custom menus of shell commands or shortcuts | HUD search on Alt+Space (Xorg) |
 
-Pick Orbit or Global Menu for GNOME if you run GNOME 47 or later. Pick this extension on GNOME 46, or if you want the real menus of libadwaita apps.
+All three cover GNOME 48 to 51. Pick this extension on GNOME 46, or if you want the real menus of libadwaita apps.
 
 ## Requirements
 
-- GNOME Shell 46
+- GNOME Shell 46 to 51
 - To build the extension: Node.js and npm
 - To build the GTK module: a C compiler, `make`, `pkg-config`, and `libgtk-3-dev`. To build the `.deb` package, also `dpkg-deb`.
 - For `probe/menu_probe.py`: Python 3 with PyGObject and AT-SPI
@@ -155,7 +155,10 @@ Run these commands in `extension/`.
 | `npm run install` | Packs the extension and installs the zip with `gnome-extensions install`. It does not enable the extension. |
 | `npm run nested` | Runs the extension in a nested GNOME Shell with its own session bus, dconf database, and extensions folder. |
 | `npm run verify` | Starts test apps in the nested shell, reads the panel menu, and saves screenshots. The checks are in `tools/verify.py`. |
+| `sh tools/containers/verify.sh 25.10` | Runs the same checks headless in a Docker container with another Ubuntu release's GNOME Shell. The tag picks the release, from `24.10` (GNOME 47) to `26.10` (GNOME 51). Output goes to `verify-out/<tag>/`. |
 | `npm run check:dbusmenu` | Starts a fake dbusmenu app on a private bus and checks that the registrar and the dbusmenu source can read and click its menu. |
+| `npm run check:gresource` | Checks that the menus the extension reads from app resources match what the `gresource` command reads, for every program in `/usr/bin` and `/usr/libexec` and every `.gresource` file in `/usr/share`. Needs the `gresource` command. |
+| `npm run check:controller` | Runs the real menu controller through every order of focus changes, window closes, menu lookups, registrar updates and disable, and checks that the panel always shows the focused window's live, current menu. `npm run check:controller-mutants` checks that it catches broken variants. See `.claude/skills/verify-menu-controller/SKILL.md`. |
 
 npm runs the `install` script on every `npm install` and `npm ci` in `extension/`. Adding a dependency therefore also builds the extension and installs it to your real extensions folder.
 

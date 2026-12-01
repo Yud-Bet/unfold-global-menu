@@ -45,7 +45,7 @@ export default class UnfoldGlobalMenuExtension extends Extension {
 // 'shell' focus. The shown window's 'unmanaged' signal turns it into 'none' once the app closes.
 function focusTracker(): FocusTracker {
     let shown: Meta.Window | null = null;
-    let unmanagedId = 0;
+    let shownIds: number[] = [];
     let listener: (() => void) | null = null;
     // Every app window `focused` returned, so its close reaches `closed`.
     const tracked = new Map<Meta.Window, number>();
@@ -63,12 +63,20 @@ function focusTracker(): FocusTracker {
     const show = (win: Meta.Window | null) => {
         if (win === shown)
             return;
-        shown?.disconnect(unmanagedId);
+        for (const id of shownIds)
+            shown?.disconnect(id);
         shown = win;
-        unmanagedId = win?.connect('unmanaged', () => {
-            show(null);
-            listener?.();
-        }) ?? 0;
+        shownIds = win
+            ? [
+                win.connect('unmanaged', () => {
+                    show(null);
+                    listener?.();
+                }),
+                // The GTK module sets _GTK_UNIQUE_BUS_NAME when the menu bar maps, which for
+                // SWT apps such as DBeaver is after the window took focus: resolve again.
+                win.connect('notify::gtk-unique-bus-name', () => listener?.()),
+            ]
+            : [];
     };
     return {
         focused: (): Focus => {

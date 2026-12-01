@@ -5,3 +5,4 @@ gtk-module/*.so
 extension/build/
 gtk-module/build/
 gtk-module/*.deb
+extension/verify-out/

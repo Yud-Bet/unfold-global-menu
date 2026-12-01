@@ -4,15 +4,18 @@
 // including strictly confined snaps. A strict snap's AppArmor profile lets an
 // unconfined peer call com.canonical.dbusmenu only at /MenuBar or
 // /com/canonical/menu/<HEX>, and lets the app call neither org.gtk.Menus nor the
-// AppMenu registrar. So the menu goes at /com/canonical/menu/<XID in uppercase hex>
-// and the window advertises its unique bus name in _GTK_UNIQUE_BUS_NAME, which
-// Mutter reads; the shell finds the menu from the window alone.
+// AppMenu registrar. So the menu goes at /com/canonical/menu/<HEX> and the window
+// advertises our unique bus name, which Mutter exposes; the shell finds the menu from the
+// window alone. On X11 HEX is the XID and the name goes in _GTK_UNIQUE_BUS_NAME. On
+// Wayland HEX is a counter, and gtk_shell1's D-Bus properties carry the name with the
+// path as the menu bar path.
 //
 // Load with GTK_MODULES=/abs/path/libunfold-global-menu-gtk-module.so (an absolute path
 // works inside a snap; put the file under ~/snap/<name>/ where the snap may map it).
 
 #include <gtk/gtk.h>
 #include <gdk/gdkx.h>
+#include <gdk/gdkwayland.h>
 
 #define IFACE "com.canonical.dbusmenu"
 #define LAYOUT_DEBOUNCE_MS 30
@@ -41,7 +44,7 @@ static const char INTROSPECTION[] =
 
 // One exported menu bar. Item ids are stable per widget; 0 is the menu bar itself.
 typedef struct {
-    GtkWidget *menubar;
+    GtkWidget *menubar;  // NULL once the window lost its menu bar: the export stays, empty
     GtkWidget *toplevel;
     char *path;
     guint registration;
@@ -145,8 +148,11 @@ static void hook_menubar_size(void) {
 }
 
 static void resize_all(void) {
-    for (GList *l = exports; l; l = l->next)
-        gtk_widget_queue_resize(((Export *)l->data)->menubar);
+    for (GList *l = exports; l; l = l->next) {
+        Export *e = l->data;
+        if (e->menubar)
+            gtk_widget_queue_resize(e->menubar);
+    }
 }
 
 static void registrar_appeared(GDBusConnection *c, const char *name, const char *owner, gpointer data) {
@@ -372,6 +378,10 @@ static void method_call(GDBusConnection *connection, const char *sender, const c
         int parent, depth;
         g_variant_get(params, "(ii^a&s)", &parent, &depth, NULL);
         GtkWidget *widget = item_by_id(e, parent);
+        if (!widget && parent == 0) { // no menu bar: an empty root
+            g_dbus_method_invocation_return_value(invocation, g_variant_new("(u(ia{sv}av))", e->revision, 0, NULL, NULL));
+            return;
+        }
         if (!widget) {
             g_dbus_method_invocation_return_error(invocation, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS, "no item %d", parent);
             return;
@@ -457,12 +467,9 @@ static const GDBusInterfaceVTable VTABLE = {method_call, get_property, NULL, {0}
 
 // ---- Export lifecycle -----------------------------------------------------
 
-static void unexport(Export *e) {
-    exports = g_list_remove(exports, e);
+// Let go of the menu bar and every widget of it we showed, watched or numbered.
+static void release_menubar(Export *e) {
     hide_shown(e);
-    g_dbus_connection_unregister_object(bus, e->registration);
-    if (e->layout_timeout)
-        g_source_remove(e->layout_timeout);
     GHashTableIter iter;
     gpointer object;
     g_hash_table_iter_init(&iter, e->watched);
@@ -470,9 +477,22 @@ static void unexport(Export *e) {
         g_signal_handlers_disconnect_by_data(object, e);
         g_object_weak_unref(object, forget, e);
     }
-    g_object_set_qdata(G_OBJECT(e->menubar), export_quark, NULL);
+    g_hash_table_remove_all(e->watched);
+    g_hash_table_remove_all(e->items);
+    if (e->menubar) {
+        g_object_set_qdata(G_OBJECT(e->menubar), export_quark, NULL);
+        g_signal_handlers_disconnect_by_data(e->menubar, e);
+        e->menubar = NULL;
+    }
+}
+
+static void unexport(Export *e) {
+    exports = g_list_remove(exports, e);
+    release_menubar(e);
+    g_dbus_connection_unregister_object(bus, e->registration);
+    if (e->layout_timeout)
+        g_source_remove(e->layout_timeout);
     g_object_set_qdata(G_OBJECT(e->toplevel), export_quark, NULL);
-    g_signal_handlers_disconnect_by_data(e->menubar, e);
     g_signal_handlers_disconnect_by_data(e->toplevel, e);
     g_hash_table_destroy(e->items);
     g_hash_table_destroy(e->watched);
@@ -481,16 +501,79 @@ static void unexport(Export *e) {
     g_free(e);
 }
 
+// X11: the window's XID, which the shell derives itself. Wayland has no XID, so any number
+// unique on our connection; the window then advertises the path (see advertise()).
+static char *menu_path(GdkWindow *window) {
+    static unsigned next_wayland_id = 1;
+    if (GDK_IS_X11_WINDOW(window))
+        return g_strdup_printf("/com/canonical/menu/%lX", (unsigned long)gdk_x11_window_get_xid(window));
+    if (GDK_IS_WAYLAND_WINDOW(window))
+        return g_strdup_printf("/com/canonical/menu/%X", next_wayland_id++);
+    return NULL;
+}
+
+// Name our connection on the window, which Mutter exposes to the shell. On Wayland that goes
+// through gtk_shell1, with our path as the menu bar path. gtk_shell1 sets all six properties at
+// once, so repeat what GtkApplication set for its windows, or the shell loses the window's app.
+static void advertise(GtkWidget *toplevel, GdkWindow *window, const char *path) {
+    const char *name = g_dbus_connection_get_unique_name(bus);
+    if (GDK_IS_X11_WINDOW(window)) {
+        gdk_property_change(window, gdk_atom_intern_static_string("_GTK_UNIQUE_BUS_NAME"),
+            gdk_atom_intern_static_string("UTF8_STRING"), 8, GDK_PROP_MODE_REPLACE, (const guchar *)name, strlen(name));
+        return;
+    }
+    GtkApplication *app = gtk_window_get_application(GTK_WINDOW(toplevel));
+    const char *app_path = app && g_application_get_dbus_connection(G_APPLICATION(app)) == bus
+        ? g_application_get_dbus_object_path(G_APPLICATION(app)) : NULL;
+    if (!app_path) {
+        gdk_wayland_window_set_dbus_properties_libgtk_only(window, NULL, NULL, path, NULL, NULL, name);
+        return;
+    }
+    g_autofree char *app_menu = gtk_application_get_app_menu(app) ? g_strconcat(app_path, "/menus/appmenu", NULL) : NULL;
+    g_autofree char *window_path = GTK_IS_APPLICATION_WINDOW(toplevel)
+        ? g_strdup_printf("%s/window/%u", app_path, gtk_application_window_get_id(GTK_APPLICATION_WINDOW(toplevel)))
+        : NULL;
+    gdk_wayland_window_set_dbus_properties_libgtk_only(window, g_application_get_application_id(G_APPLICATION(app)),
+        app_menu, path, window_path, app_path, name);
+}
+
+// The menu bar went while its window stays. The window keeps naming our path (GTK sends a Wayland
+// surface's D-Bus properties only once), so keep answering there, empty, until a menu bar maps again.
+static void detach(Export *e) {
+    if (!gtk_widget_get_realized(e->toplevel) || gtk_widget_in_destruction(e->toplevel)) {
+        unexport(e);
+        return;
+    }
+    release_menubar(e);
+    e->read = FALSE; // a new menu bar shows in the window until the shell reads it, as on first export
+    schedule_layout(e);
+}
+
+static void attach(Export *e, GtkWidget *menubar) {
+    e->menubar = menubar;
+    g_object_set_qdata(G_OBJECT(menubar), export_quark, e);
+    g_signal_connect_swapped(menubar, "destroy", G_CALLBACK(detach), e);
+}
+
 static void export_menubar(GtkWidget *menubar) {
     GtkWidget *toplevel = gtk_widget_get_toplevel(menubar);
     GdkWindow *window = gtk_widget_get_window(toplevel);
-    if (!bus || !GTK_IS_WINDOW(toplevel) || !window || !GDK_IS_X11_WINDOW(window) ||
-        g_object_get_qdata(G_OBJECT(toplevel), export_quark))
+    if (!bus || !GTK_IS_WINDOW(toplevel) || !window)
+        return;
+    Export *existing = g_object_get_qdata(G_OBJECT(toplevel), export_quark);
+    if (existing) {
+        if (!existing->menubar) {
+            attach(existing, menubar);
+            schedule_layout(existing);
+        }
+        return;
+    }
+    g_autofree char *path = menu_path(window);
+    if (!path)
         return;
     Export *e = g_new0(Export, 1);
-    e->menubar = menubar;
     e->toplevel = toplevel;
-    e->path = g_strdup_printf("/com/canonical/menu/%lX", (unsigned long)gdk_x11_window_get_xid(window));
+    e->path = g_steal_pointer(&path);
     e->items = g_hash_table_new(NULL, NULL);
     e->watched = g_hash_table_new(NULL, NULL);
     e->shown = g_ptr_array_new();
@@ -506,15 +589,11 @@ static void export_menubar(GtkWidget *menubar) {
         return;
     }
     exports = g_list_prepend(exports, e);
-    g_object_set_qdata(G_OBJECT(menubar), export_quark, e);
+    attach(e, menubar);
     g_object_set_qdata(G_OBJECT(toplevel), export_quark, e);
-    g_signal_connect_swapped(menubar, "destroy", G_CALLBACK(unexport), e);
     g_signal_connect_swapped(toplevel, "unrealize", G_CALLBACK(unexport), e);
 
-    // The same connection a GtkApplication would advertise, so overwriting is harmless.
-    const char *name = g_dbus_connection_get_unique_name(bus);
-    gdk_property_change(window, gdk_atom_intern_static_string("_GTK_UNIQUE_BUS_NAME"),
-        gdk_atom_intern_static_string("UTF8_STRING"), 8, GDK_PROP_MODE_REPLACE, (const guchar *)name, strlen(name));
+    advertise(toplevel, window, e->path);
 }
 
 static gboolean on_map(GSignalInvocationHint *hint, guint n_params, const GValue *params, gpointer data) {

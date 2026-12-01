@@ -10,7 +10,7 @@ import * as BoxPointer from 'resource:///org/gnome/shell/ui/boxpointer.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import type {BarState, MenuHandle, MenuItem, MenuItemId} from '../model.ts';
+import type {BarState, MenuHandle, MenuItem, MenuItemId, WindowId} from '../model.ts';
 import {APP_ROOT, describeTree, topLevels, type TopLevel} from '../bar.ts';
 
 interface PanelBoxes {
@@ -29,7 +29,7 @@ export type LabelItems = (state: Exclude<BarState, {kind: 'empty'}>) => readonly
 // What one panel button shows. `key` decides whether an existing button is reused.
 type Entry =
     | {readonly kind: 'label'; readonly key: string; readonly appName: string; readonly items: readonly LabelItem[]}
-    | {readonly kind: 'menu'; readonly key: string; readonly top: TopLevel; readonly handle: MenuHandle};
+    | {readonly kind: 'menu'; readonly key: string; readonly top: TopLevel; readonly handle: MenuHandle; readonly win: WindowId};
 
 interface Shown {
     readonly button: PanelMenu.Button;
@@ -48,7 +48,7 @@ function entriesFor(state: BarState, handleSerial: (h: MenuHandle) => number, la
     case 'menu': {
         const serial = handleSerial(state.handle);
         const tops = topLevels(state.handle.items(), state.win.appName);
-        const menus: Entry[] = tops.map(top => ({kind: 'menu', key: `${serial}:${top.id}`, top, handle: state.handle}));
+        const menus: Entry[] = tops.map(top => ({kind: 'menu', key: `${serial}:${top.id}`, top, handle: state.handle, win: state.win.id}));
         // A flat menu is already shown under the app's name.
         if (tops.some(top => top.id === APP_ROOT))
             return menus;
@@ -68,6 +68,7 @@ export class MenuBar {
     #nextRole = 0;
     #logged = '';
     #state: BarState = {kind: 'empty'};
+    #destroyed = false;
     readonly #labelItems: LabelItems;
 
     constructor(labelItems: LabelItems) {
@@ -108,6 +109,7 @@ export class MenuBar {
     }
 
     destroy(): void {
+        this.#destroyed = true;
         for (const shown of this.#shown.values())
             shown.button.destroy();
         this.#shown.clear();
@@ -133,14 +135,18 @@ export class MenuBar {
             for (const item of entry.items) {
                 const menuItem = new PopupMenu.PopupMenuItem(item.label);
                 menuItem.setSensitive(item.run !== null);
-                // The run changes what the items say, so render them again.
+                // The run changes what the items say, so render them again. Not yet: the menu closes
+                // after this handler, and rendering now destroys this button under the closing menu.
                 menuItem.connect('activate', () => {
                     item.run?.();
-                    this.render(this.#state);
+                    afterClosed(button.menu as PopupMenu.PopupMenu, () => {
+                        if (!this.#destroyed)
+                            this.render(this.#state);
+                    });
                 });
                 (button.menu as PopupMenu.PopupMenu).addMenuItem(menuItem);
             }
-            this.#shown.set(entry.key, {button, cascade: null, signature});
+            this.#track(entry.key, {button, cascade: null, signature});
             return button;
         }
         const {top, handle} = entry;
@@ -151,11 +157,41 @@ export class MenuBar {
         // Hang the menu from the button's left edge, like a menu bar, instead of centering it.
         menu.setSourceAlignment(0);
         switchInstantly(menu);
-        onOpenChanged(menu, open => (open ? handle.aboutToShow(top.id) : handle.closed(top.id)));
-        const cascade = new Cascade(menu, handle);
+        // The picked item is sent once the menu has closed and the app has focus back: on X11 the
+        // menu's grab takes the focus, and Electron apps ignore a click while unfocused. "closed"
+        // follows the click, as the app would see from its own menu bar.
+        let picked: MenuItemId | null = null;
+        onOpenChanged(menu, open => {
+            if (open) {
+                handle.aboutToShow(top.id);
+                return;
+            }
+            whenFocused(entry.win, () => {
+                if (this.#destroyed)
+                    return;
+                if (picked !== null)
+                    handle.activate(picked);
+                picked = null;
+                handle.closed(top.id);
+            });
+        });
+        const cascade = new Cascade(menu, handle, id => {
+            picked = id;
+        });
         cascade.fill(top.children);
-        this.#shown.set(entry.key, {button, cascade, signature});
+        this.#track(entry.key, {button, cascade, signature});
         return button;
+    }
+
+    // The shell can destroy a button itself: at shutdown it tears down the panel without
+    // calling disable(), and focus then drops to none. Forget the button so render() never
+    // touches a disposed actor.
+    #track(key: string, shown: Shown): void {
+        this.#shown.set(key, shown);
+        shown.button.connect('destroy', () => {
+            if (this.#shown.get(key) === shown)
+                this.#shown.delete(key);
+        });
     }
 
     #log(state: BarState, entries: readonly Entry[]): void {
@@ -173,6 +209,47 @@ export class MenuBar {
 function onOpenChanged(menu: PopupMenu.PopupMenuBase, listener: (open: boolean) => void): void {
     (menu as unknown as {connect: (s: string, cb: (m: unknown, open: boolean) => void) => number})
         .connect('open-state-changed', (_m, open) => listener(open));
+}
+
+const FOCUS_WAIT_MS = 300;
+
+// Runs `run` once the window has focus, or after FOCUS_WAIT_MS if focus went elsewhere.
+function whenFocused(id: WindowId, run: () => void): void {
+    const focused = () => global.display.focus_window?.get_id() === id;
+    if (focused()) {
+        run();
+        return;
+    }
+    const finish = () => {
+        global.display.disconnect(signal);
+        GLib.source_remove(timeout);
+        run();
+    };
+    const signal = global.display.connect('notify::focus-window', () => {
+        if (focused())
+            finish();
+    });
+    const timeout = GLib.timeout_add(GLib.PRIORITY_DEFAULT, FOCUS_WAIT_MS, () => {
+        finish();
+        return GLib.SOURCE_REMOVE;
+    });
+}
+
+// Runs `run` once the menu has closed and its close callback has returned.
+function afterClosed(menu: PopupMenu.PopupMenu, run: () => void): void {
+    const later = () => GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+        run();
+        return GLib.SOURCE_REMOVE;
+    });
+    if (!menu.isOpen) {
+        later();
+        return;
+    }
+    const m = menu as unknown as {connect: (s: string, cb: () => void) => number; disconnect: (id: number) => void};
+    const id = m.connect('menu-closed', () => {
+        m.disconnect(id);
+        later();
+    });
 }
 
 // The panel's menu manager fades one menu out and the next in when the pointer moves to another
@@ -225,6 +302,8 @@ function aimsAt(from: Point, to: Point, menu: Clutter.Actor, source: Clutter.Act
     return !sides.includes(1) || !sides.includes(-1);
 }
 
+const HIGHLIGHT = ['focus', 'selected'];
+
 type Submenu = Extract<MenuItem, {kind: 'submenu'}>;
 
 // A submenu item and the menu level it sits in: 0 for the panel menu.
@@ -246,6 +325,7 @@ interface Level {
 class Cascade {
     readonly #root: PopupMenu.PopupMenu;
     readonly #handle: MenuHandle;
+    readonly #pick: (id: MenuItemId) => void;
     readonly #levels: Level[] = [];
     readonly #sources = new Map<MenuItemId, Source>();
     // The ids of the open submenus, outermost first. Refills keep it, so the
@@ -254,9 +334,10 @@ class Cascade {
     #closeTimer = 0;
     #trail: Point[] = [];
 
-    constructor(root: PopupMenu.PopupMenu, handle: MenuHandle) {
+    constructor(root: PopupMenu.PopupMenu, handle: MenuHandle, pick: (id: MenuItemId) => void) {
         this.#root = root;
         this.#handle = handle;
+        this.#pick = pick;
         onOpenChanged(root, open => {
             if (!open)
                 this.#closeFrom(0);
@@ -293,7 +374,7 @@ class Cascade {
                     }));
                 }
                 entry.setSensitive(item.enabled);
-                entry.connect('activate', () => this.#handle.activate(item.id));
+                entry.connect('activate', () => this.#pick(item.id));
                 menu.addMenuItem(entry);
             } else {
                 const entry = new PopupMenu.PopupMenuItem(item.label);
@@ -351,8 +432,9 @@ class Cascade {
         // Line the first item up with the item the submenu hangs from.
         menu.actor.translation_y = -(menu.box.get_theme_node().get_padding(St.Side.TOP) +
             item.get_theme_node().get_padding(St.Side.TOP));
-        // Keep the item highlighted while its submenu holds the focus. The theme styles :focus.
-        item.add_style_pseudo_class('focus');
+        // Keep the item highlighted while its submenu holds the focus. GNOME 46 styles :focus, 47 and later :selected.
+        for (const pseudo of HIGHLIGHT)
+            item.add_style_pseudo_class(pseudo);
         const events = menu.actor.connect('captured-event', (_a: unknown, event: Clutter.Event) => this.#onEvent(depth, event));
         // The menu closes itself too, for example when its item unmaps.
         onOpenChanged(menu, open => {
@@ -374,7 +456,8 @@ class Cascade {
         while (this.#levels.length > depth) {
             const {source, menu, grab, events} = this.#levels.pop()!;
             // Before popModal, which gives the focus back to the item and so restyles it.
-            source.remove_style_pseudo_class('focus');
+            for (const pseudo of HIGHLIGHT)
+                source.remove_style_pseudo_class(pseudo);
             // popModal sends the menu a last crossing event, and the menu has left #levels.
             menu.actor.disconnect(events);
             Main.popModal(grab);
