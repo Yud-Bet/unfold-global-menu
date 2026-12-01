@@ -82,6 +82,13 @@ def open_menu(top):
         b.menu.open(false); return true; }})()""")
 
 
+def shows_item(path):
+    """Whether the panel's `path[0]` button holds the item `path[1]`, read without opening it."""
+    return ev(f"""{FIND_JS} (() => {{ const b = findButton({json.dumps(path[0])});
+        return !!b && b.menu._getMenuItems().some(i =>
+            i.label?.text.replace(/(…|[.]{3})$/, '') === {json.dumps(path[1])}); }})()""")
+
+
 def close_menus():
     ev("(() => { const m = Main.panel.menuManager.activeMenu; if (m) m.close(false); return null; })()")
 
@@ -178,7 +185,6 @@ def menu_for(wm_class, title, label):
     if not entries:
         log(f"FAIL {title}: no {label} menu rendered; panel={dump()}")
         return None
-    time.sleep(0.5)  # let lazily loaded submenus land
     return show_panel(title)
 
 
@@ -244,6 +250,9 @@ def window_count():
 
 def check(title, path, observe):
     """Activate `path` from the panel and wait for `observe()` to turn truthy."""
+    # An app's submenus can land after its top-level buttons (LibreOffice's took 1.3 s on a
+    # loaded Ubuntu 24.10 VM), so click only once the panel shows the item.
+    wait_for(lambda: shows_item(path), timeout=5)
     result = activate(path)
     close_menus()
     seen = wait_for(observe, timeout=10)
