@@ -56,6 +56,7 @@ typedef struct {
     GHashTable *watched; // GObject* we hold signal handlers and a weak ref on
     GPtrArray *shown;    // GtkMenu* we showed for AboutToShow, hidden on "closed"
     gboolean read;       // a client has fetched the layout: something shows this menu
+    gboolean advertised; // the window names our export (see advertise())
 } Export;
 
 static GDBusConnection *bus;
@@ -177,7 +178,10 @@ static void forget(gpointer data, GObject *gone) {
     g_ptr_array_remove(e->shown, gone);
 }
 
+static void maybe_advertise(Export *e);
+
 static void on_change(Export *e) {
+    maybe_advertise(e);
     schedule_layout(e);
 }
 
@@ -538,6 +542,36 @@ static void advertise(GtkWidget *toplevel, GdkWindow *window, const char *path) 
         app_menu, path, window_path, app_path, name);
 }
 
+// Whether the menu bar has an item we should export. A menu bar built from a GMenuModel
+// (GtkModelMenuItem children) belongs to an app that exports that model itself over
+// org.gtk.Menus: GtkApplication does, and LibreOffice does and then replaces the bar. Leave
+// those to the app, except in a snap, whose confinement keeps the shell off org.gtk.Menus.
+static gboolean has_items(GtkWidget *menubar) {
+    static int in_snap = -1;
+    if (in_snap < 0)
+        in_snap = g_getenv("SNAP") != NULL;
+    GList *kids = gtk_container_get_children(GTK_CONTAINER(menubar));
+    gboolean any = FALSE;
+    for (GList *l = kids; l && !any; l = l->next)
+        any = GTK_IS_MENU_ITEM(l->data) && (in_snap || g_strcmp0(G_OBJECT_TYPE_NAME(l->data), "GtkModelMenuItem") != 0);
+    g_list_free(kids);
+    return any;
+}
+
+// Name our export on the window only once its menu bar has an item. SWT fills its menu bar after
+// it maps, and the shell resolves the window again when the name appears. Wayland takes a window's
+// D-Bus properties only once, so naming our export where the app exports its own would hide the
+// app's menu.
+static void maybe_advertise(Export *e) {
+    if (e->advertised || !e->menubar || !gtk_widget_get_realized(e->toplevel) || !has_items(e->menubar))
+        return;
+    GdkWindow *window = gtk_widget_get_window(e->toplevel);
+    if (!window)
+        return;
+    e->advertised = TRUE;
+    advertise(e->toplevel, window, e->path);
+}
+
 // The menu bar went while its window stays. The window keeps naming our path (GTK sends a Wayland
 // surface's D-Bus properties only once), so keep answering there, empty, until a menu bar maps again.
 static void detach(Export *e) {
@@ -554,6 +588,8 @@ static void attach(Export *e, GtkWidget *menubar) {
     e->menubar = menubar;
     g_object_set_qdata(G_OBJECT(menubar), export_quark, e);
     g_signal_connect_swapped(menubar, "destroy", G_CALLBACK(detach), e);
+    watch(e, menubar, SHELL_SIGNALS); // its first item may come after it maps
+    maybe_advertise(e);
 }
 
 static void export_menubar(GtkWidget *menubar) {
@@ -590,11 +626,9 @@ static void export_menubar(GtkWidget *menubar) {
         return;
     }
     exports = g_list_prepend(exports, e);
-    attach(e, menubar);
     g_object_set_qdata(G_OBJECT(toplevel), export_quark, e);
     g_signal_connect_swapped(toplevel, "unrealize", G_CALLBACK(unexport), e);
-
-    advertise(toplevel, window, e->path);
+    attach(e, menubar);
 }
 
 static gboolean on_map(GSignalInvocationHint *hint, guint n_params, const GValue *params, gpointer data) {
