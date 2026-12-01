@@ -14,6 +14,9 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import type {BarState, MenuHandle, MenuItem, MenuItemId, WindowId} from '../model.ts';
 import {APP_ROOT, describeTree, topLevels, type TopLevel} from '../bar.ts';
 
+// Set by tools/nested-inner.sh: verify.py and click-repro.py read the render lines from shell.log.
+const DEBUG = GLib.getenv('UNFOLD_GLOBAL_MENU_DEBUG') === '1';
+
 interface PanelBoxes {
     _leftBox: St.BoxLayout;
     statusArea: Record<string, PanelMenu.Button | undefined>;
@@ -196,6 +199,8 @@ export class MenuBar {
     }
 
     #log(state: BarState, entries: readonly Entry[]): void {
+        if (!DEBUG)
+            return;
         const text = state.kind === 'menu'
             ? `${state.win.appName} via ${state.handle.source}\n${describeTree(entries.flatMap(e => (e.kind === 'menu' ? [e.top] : [])))}`
             : state.kind === 'empty' ? 'empty'

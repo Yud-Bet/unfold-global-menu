@@ -20,6 +20,8 @@ gsettings set org.gnome.desktop.interface enable-animations false
 /usr/bin/python3 "$here/fake-systemd.py" &
 fake_systemd=$!
 log="$GM_NESTED_DIR/shell.log"
+# Makes the extension log each render, which verify.py and click-repro.py read from shell.log.
+export UNFOLD_GLOBAL_MENU_DEBUG=1
 export GM_HOST_DISPLAY="${DISPLAY:-}" GM_HOST_XAUTHORITY="${XAUTHORITY:-}"
 if [ "${GM_BACKEND:-wayland}" = x11 ]; then
     # X11 session like the user's: gnome-shell as the window manager of a Xephyr server.
