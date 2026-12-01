@@ -1,6 +1,6 @@
 # Unfold Global Menu
 
-A global menu bar for GNOME Shell 46 to 51 (Ubuntu 24.04 LTS to 26.10). It shows the focused app's menus in the top panel, like the macOS menu bar. Click **File**, **Edit**, or any other top-level item in the panel to open that menu of the focused app.
+A global menu bar for GNOME Shell 46 to 51 (Ubuntu 24.04 LTS to 26.10, Fedora 45). It shows the focused app's menus in the top panel, like the macOS menu bar. Click **File**, **Edit**, or any other top-level item in the panel to open that menu of the focused app.
 
 The name comes from the feature most global menus lack. It unfolds the hamburger menu of GTK4 and libadwaita apps into the top panel as a real menu bar. It needs no separate registrar or daemon.
 

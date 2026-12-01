@@ -1,7 +1,7 @@
 {
   "uuid": "unfold-global-menu@yud-bet",
   "name": "Unfold Global Menu",
-  "description": "A global menu bar for GNOME Shell 46 to 51 (Ubuntu 24.04 LTS to 26.10). Shows the focused app's real menus in the top panel, like macOS: dbusmenu apps (Chrome, Electron, Qt), GTK menu bars, and the hamburger menus of GTK4/libadwaita apps. No separate registrar or daemon needed.",
+  "description": "A global menu bar for GNOME Shell 46 to 51 (Ubuntu 24.04 LTS to 26.10, Fedora 45). Shows the focused app's real menus in the top panel, like macOS: dbusmenu apps (Chrome, Electron, Qt), GTK menu bars, and the hamburger menus of GTK4/libadwaita apps. No separate registrar or daemon needed.",
   "shell-version": [
     "46",
     "47",
